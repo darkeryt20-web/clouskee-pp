@@ -303,7 +303,6 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
   const gateTimerRef = useRef<number | null>(null);
 
   const lowDataMode = !isPreview && perf.isLowData;
-  const skipBgVideo = !isPreview && perf.skipBackgroundVideo;
   const reduceAnimations = !isPreview && perf.reduceAnimations;
   const constrainedGpu = !isPreview && perf.isConstrainedDevice;
 
@@ -326,10 +325,7 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
   const cardBlur = constrainedGpu ? Math.min(rawCardBlur, 8) : rawCardBlur;
 
   const hasCustomMediaBg = Boolean(
-    profile.bg_type &&
-      profile.bg_type !== 'none' &&
-      safeBgUrl &&
-      !(profile.bg_type === 'video' && skipBgVideo),
+    profile.bg_type && profile.bg_type !== 'none' && safeBgUrl,
   );
 
   const displayName = profile.global_name || profile.username;
@@ -432,13 +428,14 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
     };
   }, [isPreview, clickToEnterEnabled, profile.username]);
 
-  // Always enforce muted=true on background videos on mount/load
+  // Always enforce muted=true and trigger playback on background videos on mount/load
   useEffect(() => {
-    if (profile.bg_type === 'video' && !skipBgVideo && videoRef.current) {
+    if (profile.bg_type === 'video' && safeBgUrl && videoRef.current) {
       videoRef.current.defaultMuted = true;
       videoRef.current.muted = true;
+      videoRef.current.play().catch(() => {});
     }
-  }, [profile.bg_type, safeBgUrl, skipBgVideo]);
+  }, [profile.bg_type, safeBgUrl]);
 
   // Reset audio progress when music URL changes
   useEffect(() => {
@@ -487,6 +484,7 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
     if (videoRef.current) {
       videoRef.current.defaultMuted = true;
       videoRef.current.muted = true;
+      videoRef.current.play().catch(() => {});
     }
     // Start audio even when music_card_enabled is false (invisible background audio)
     if (safeMusicUrl && audioRef.current) {
@@ -636,8 +634,8 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
       } bg-[#09090c] flex items-center justify-center`}
       style={{fontFamily: `"${fontFamily}", sans-serif`}}
     >
-      {/* Background Video (Skipped in Low-Data / Low-Spec / Reduced-Motion Mode) */}
-      {profile.bg_type === 'video' && safeBgUrl && !skipBgVideo && (
+      {/* Background Video — Always Mounted Whenever a Valid Video URL Exists */}
+      {profile.bg_type === 'video' && safeBgUrl && (
         <SmartBackgroundVideo
           src={safeBgUrl}
           videoRef={videoRef}

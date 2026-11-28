@@ -15,7 +15,6 @@ export interface PerformanceProfile {
   prefersReducedMotion: boolean;
   isLowData: boolean;
   isConstrainedDevice: boolean;
-  skipBackgroundVideo: boolean;
   reduceAnimations: boolean;
 }
 
@@ -38,7 +37,6 @@ function readPerformanceProfile(): PerformanceProfile {
       prefersReducedMotion: false,
       isLowData: false,
       isConstrainedDevice: false,
-      skipBackgroundVideo: false,
       reduceAnimations: false,
     };
   }
@@ -67,8 +65,6 @@ function readPerformanceProfile(): PerformanceProfile {
 
   const isLowData = saveData || isSlowConnection;
   const isConstrainedDevice = isLowData || isLowSpecDevice;
-  const skipBackgroundVideo =
-    isLowData || isLowSpecDevice || prefersReducedMotion;
   const reduceAnimations =
     prefersReducedMotion || isLowSpecDevice || isLowData;
 
@@ -79,7 +75,6 @@ function readPerformanceProfile(): PerformanceProfile {
     prefersReducedMotion,
     isLowData,
     isConstrainedDevice,
-    skipBackgroundVideo,
     reduceAnimations,
   };
 }

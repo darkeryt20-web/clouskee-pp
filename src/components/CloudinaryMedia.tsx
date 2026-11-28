@@ -107,7 +107,8 @@ interface SmartBackgroundVideoProps {
 
 /**
  * Renders strictly muted looping background videos via @cloudinary/react <AdvancedVideo>
- * for Cloudinary assets or standard <video> for external URLs, hiding cleanly on error.
+ * for Cloudinary assets or standard <video> for external URLs. Always remains mounted
+ * whenever a valid video URL exists so slow networks can buffer and play naturally.
  */
 export function SmartBackgroundVideo({
   src,
@@ -116,11 +117,6 @@ export function SmartBackgroundVideo({
   style,
 }: SmartBackgroundVideoProps) {
   const safeSrc = sanitizeExternalUrl(src);
-  const [failedSrc, setFailedSrc] = useState<string | null>(null);
-
-  useEffect(() => {
-    setFailedSrc(null);
-  }, [safeSrc]);
 
   const cldVid = useMemo(
     () => (safeSrc ? buildCloudinaryVideo(safeSrc) : null),
@@ -154,16 +150,22 @@ export function SmartBackgroundVideo({
     ];
   }, [safeSrc]);
 
-  if (!safeSrc || failedSrc === safeSrc) {
+  const enforceMutedAndPlay = () => {
+    const el = videoRef.current;
+    if (!el) return;
+    el.defaultMuted = true;
+    el.muted = true;
+    el.play().catch(() => {});
+  };
+
+  useEffect(() => {
+    if (!safeSrc) return;
+    enforceMutedAndPlay();
+  }, [safeSrc]);
+
+  if (!safeSrc) {
     return null;
   }
-
-  const enforceMuted = () => {
-    if (videoRef.current) {
-      videoRef.current.defaultMuted = true;
-      videoRef.current.muted = true;
-    }
-  };
 
   if (cldVid) {
     return (
@@ -175,8 +177,9 @@ export function SmartBackgroundVideo({
         loop
         muted
         playsInline
-        onLoadedMetadata={enforceMuted}
-        onError={() => setFailedSrc(safeSrc)}
+        preload="auto"
+        onLoadedMetadata={enforceMutedAndPlay}
+        onCanPlay={enforceMutedAndPlay}
         className={className}
         style={style}
       />
@@ -191,8 +194,9 @@ export function SmartBackgroundVideo({
       loop
       muted
       playsInline
-      onLoadedMetadata={enforceMuted}
-      onError={() => setFailedSrc(safeSrc)}
+      preload="auto"
+      onLoadedMetadata={enforceMutedAndPlay}
+      onCanPlay={enforceMutedAndPlay}
       className={className}
       style={style}
     />
