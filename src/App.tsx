@@ -13,6 +13,7 @@ import {Footer} from './components/Footer';
 import {LoadingSpinner} from './components/LoadingSpinner';
 import {LazyErrorBoundary} from './components/LazyErrorBoundary';
 import {AdminRoute} from './components/AdminRoute';
+import {ChristmasSnowCanvas} from './components/ChristmasSnowCanvas';
 import {recordDailySiteVisitOncePerSession} from './lib/supabase';
 
 const HomePage = lazy(() =>
@@ -73,6 +74,7 @@ export default function App() {
     <BrowserRouter>
       <AuthProvider>
         <ScrollToTop />
+        <ChristmasSnowCanvas />
         <LazyErrorBoundary>
           <Suspense fallback={<LoadingSpinner />}>
             <Routes>
