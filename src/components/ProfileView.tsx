@@ -2,6 +2,9 @@ import {MouseEvent, useEffect, useMemo, useRef, useState} from 'react';
 import {Eye} from 'lucide-react';
 import {
   clampDiscordActivityZIndex,
+  clampEntryGifChromaTolerance,
+  clampEntryGifDurationMs,
+  clampEntryGifFadeInMs,
   clampEntryGifFadeMs,
   clampEntryGifOpacity,
   CustomCursorStyle,
@@ -26,7 +29,7 @@ import {
 import {CustomCursorLayer, useFinePointer} from './CustomCursorLayer';
 import {LightningCursorCanvas} from './LightningCursorCanvas';
 import {SmartBackgroundVideo, SmartImage} from './CloudinaryMedia';
-import {EntryGifOverlay} from './EntryGifOverlay';
+import {EntryGifOverlay, EntryLifecyclePhase} from './EntryGifOverlay';
 import {usePerformanceProfile} from '../hooks/usePerformanceProfile';
 
 const DEFAULT_DOCUMENT_TITLE =
@@ -292,11 +295,19 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
     profile.click_to_enter_text?.trim() || 'Click to Enter';
   const entryGifEnabled = Boolean(profile.entry_gif_enabled);
   const safeEntryGifUrl = sanitizeExternalUrl(profile.entry_gif_url);
+  const entryGifFadeInMs = clampEntryGifFadeInMs(profile.entry_gif_fade_in_ms);
   const entryGifFadeMs = clampEntryGifFadeMs(profile.entry_gif_fade_ms);
+  const entryGifDurationMs = clampEntryGifDurationMs(
+    profile.entry_gif_duration_ms,
+  );
   const entryGifOpacity = clampEntryGifOpacity(profile.entry_gif_opacity);
+  const entryGifRemoveGreen = Boolean(profile.entry_gif_remove_green);
+  const entryGifChromaTolerance = clampEntryGifChromaTolerance(
+    profile.entry_gif_chroma_tolerance,
+  );
 
-  const [hasEntered, setHasEntered] = useState(
-    () => isPreview || !clickToEnterEnabled,
+  const [entryPhase, setEntryPhase] = useState<EntryLifecyclePhase>(() =>
+    isPreview || !clickToEnterEnabled ? 'completed' : 'idle',
   );
   const [gateExiting, setGateExiting] = useState(false);
   const [entryGifNonce, setEntryGifNonce] = useState<number | null>(null);
@@ -309,6 +320,7 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const gateTimerRef = useRef<number | null>(null);
+  const hasUserClickedEnterRef = useRef(false);
 
   const lowDataMode = !isPreview && perf.isLowData;
   const reduceAnimations = !isPreview && perf.reduceAnimations;
@@ -422,12 +434,13 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
       window.clearTimeout(gateTimerRef.current);
       gateTimerRef.current = null;
     }
+    hasUserClickedEnterRef.current = false;
     setGateExiting(false);
     setEntryGifNonce(null);
     if (isPreview || !clickToEnterEnabled) {
-      setHasEntered(true);
+      setEntryPhase('completed');
     } else {
-      setHasEntered(false);
+      setEntryPhase('idle');
     }
     return () => {
       if (gateTimerRef.current !== null) {
@@ -437,15 +450,6 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
     };
   }, [isPreview, clickToEnterEnabled, profile.username]);
 
-  // Always enforce muted=true and trigger playback on background videos on mount/load
-  useEffect(() => {
-    if (profile.bg_type === 'video' && safeBgUrl && videoRef.current) {
-      videoRef.current.defaultMuted = true;
-      videoRef.current.muted = true;
-      videoRef.current.play().catch(() => {});
-    }
-  }, [profile.bg_type, safeBgUrl]);
-
   // Reset audio progress when music URL changes
   useEffect(() => {
     setCurrentTime(0);
@@ -453,79 +457,120 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
     setIsPlaying(false);
   }, [safeMusicUrl]);
 
-  // Autoplay when gate is disabled and music_autoplay is on (skip auto-fetch in low-data mode)
+  // Ordered lifecycle media gate: keep background video & audio strictly stopped
+  // during `idle`, `entering`, and `exiting`, and start ONLY once `completed`.
   useEffect(() => {
-    if (
-      isPreview ||
-      clickToEnterEnabled ||
-      !profile.music_autoplay ||
-      !safeMusicUrl ||
-      lowDataMode
-    ) {
+    const videoEl = videoRef.current;
+    const audioEl = audioRef.current;
+
+    if (entryPhase !== 'completed') {
+      if (videoEl) {
+        videoEl.pause();
+        try {
+          videoEl.currentTime = 0;
+        } catch {
+          // Ignore seek errors before metadata is ready
+        }
+      }
+      if (audioEl) {
+        audioEl.pause();
+        try {
+          audioEl.currentTime = 0;
+        } catch {
+          // Ignore seek errors before metadata is ready
+        }
+      }
+      setIsPlaying(false);
       return;
     }
-    const audioEl = audioRef.current;
-    if (!audioEl) return;
-    audioEl
-      .play()
-      .then(() => setIsPlaying(true))
-      .catch(() => setIsPlaying(false));
+
+    if (profile.bg_type === 'video' && safeBgUrl && videoEl) {
+      videoEl.defaultMuted = true;
+      videoEl.muted = true;
+      videoEl.play().catch(() => {});
+    }
+
+    if (safeMusicUrl && audioEl && !audioEl.muted && audioEl.volume > 0) {
+      const shouldStartAfterClick = hasUserClickedEnterRef.current;
+      const shouldAutoplayWithoutGate =
+        !isPreview &&
+        !clickToEnterEnabled &&
+        Boolean(profile.music_autoplay) &&
+        !lowDataMode;
+
+      if (shouldStartAfterClick || shouldAutoplayWithoutGate) {
+        audioEl
+          .play()
+          .then(() => setIsPlaying(true))
+          .catch(() => setIsPlaying(false));
+      }
+    }
   }, [
+    entryPhase,
+    profile.bg_type,
+    safeBgUrl,
+    safeMusicUrl,
+    profile.music_autoplay,
     isPreview,
     clickToEnterEnabled,
-    profile.music_autoplay,
-    safeMusicUrl,
     lowDataMode,
   ]);
 
   const handleEnterSite = () => {
+    if (entryPhase !== 'idle') return;
+    hasUserClickedEnterRef.current = true;
+
     const shouldShowEntryGif =
       !isPreview && entryGifEnabled && Boolean(safeEntryGifUrl);
 
     if (shouldShowEntryGif) {
-      setEntryGifNonce(Date.now());
       setGateExiting(false);
-      setHasEntered(true);
-    } else if (reduceAnimations) {
-      setHasEntered(true);
-    } else if (!gateExiting) {
+      setEntryPhase('entering');
+      setEntryGifNonce(Date.now());
+      return;
+    }
+
+    if (reduceAnimations) {
+      setEntryPhase('completed');
+      return;
+    }
+
+    if (!gateExiting) {
       setGateExiting(true);
       gateTimerRef.current = window.setTimeout(() => {
         gateTimerRef.current = null;
-        setHasEntered(true);
         setGateExiting(false);
+        setEntryPhase('completed');
       }, 260);
-    }
-
-    if (videoRef.current) {
-      videoRef.current.defaultMuted = true;
-      videoRef.current.muted = true;
-      videoRef.current.play().catch(() => {});
-    }
-    // Start audio even when music_card_enabled is false (invisible background audio)
-    if (safeMusicUrl && audioRef.current) {
-      audioRef.current
-        .play()
-        .then(() => setIsPlaying(true))
-        .catch(() => setIsPlaying(false));
     }
   };
 
+  const handleEntryOverlayPhaseChange = (
+    overlayPhase: 'entering' | 'exiting',
+  ) => {
+    setEntryPhase((prev) => (prev === 'completed' ? prev : overlayPhase));
+  };
+
+  const handleEntryOverlayDone = () => {
+    setEntryGifNonce(null);
+    setEntryPhase('completed');
+  };
+
   const toggleAudio = async () => {
-    if (safeMusicUrl && audioRef.current) {
-      if (isPlaying) {
-        audioRef.current.pause();
-        setIsPlaying(false);
-      } else {
-        try {
-          await audioRef.current.play();
-          setIsPlaying(true);
-        } catch {
-          setIsPlaying(false);
-        }
-      }
+    if (!safeMusicUrl || !audioRef.current || entryPhase !== 'completed') {
+      setIsPlaying(false);
+      return;
+    }
+    if (isPlaying) {
+      audioRef.current.pause();
+      setIsPlaying(false);
     } else {
-      setIsPlaying((prev) => !prev);
+      try {
+        await audioRef.current.play();
+        setIsPlaying(true);
+      } catch {
+        setIsPlaying(false);
+      }
     }
   };
 
@@ -650,11 +695,12 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
       } bg-[#09090c] flex items-center justify-center`}
       style={{fontFamily: `"${fontFamily}", sans-serif`}}
     >
-      {/* Background Video — Always Mounted Whenever a Valid Video URL Exists */}
+      {/* Background Video — Always Mounted When Valid URL Exists, Playback Gated Until Entry Completes */}
       {profile.bg_type === 'video' && safeBgUrl && (
         <SmartBackgroundVideo
           src={safeBgUrl}
           videoRef={videoRef}
+          shouldPlay={entryPhase === 'completed'}
           className={`${bgPositionClass} w-full h-full object-cover pointer-events-none scale-105`}
           style={{filter: bgBlur > 0 ? `blur(${bgBlur}px)` : undefined}}
         />
@@ -694,7 +740,7 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
           src={safeMusicUrl}
           loop
           preload={
-            clickToEnterEnabled && !hasEntered
+            entryPhase !== 'completed'
               ? 'none'
               : constrainedGpu
                 ? 'none'
@@ -946,7 +992,7 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
       </div>
 
       {/* Full-Screen "Click to Enter" Gate (Public Profile Only) */}
-      {!isPreview && clickToEnterEnabled && !hasEntered && (
+      {!isPreview && clickToEnterEnabled && entryPhase === 'idle' && (
         <div
           role="button"
           tabIndex={0}
@@ -971,17 +1017,23 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
         </div>
       )}
 
-      {/* Full-Screen Entry GIF Splash Transition (Strict DB-Only, Never Uses Default/Stock GIF) */}
+      {/* Full-Screen Entry GIF/MP4 Splash Transition (Strict DB-Only, Never Uses Default/Stock Media) */}
       {!isPreview &&
         entryGifEnabled &&
         Boolean(safeEntryGifUrl) &&
-        entryGifNonce !== null && (
+        entryGifNonce !== null &&
+        (entryPhase === 'entering' || entryPhase === 'exiting') && (
           <EntryGifOverlay
             src={safeEntryGifUrl}
             opacity={entryGifOpacity}
-            fadeMs={entryGifFadeMs}
+            fadeInMs={entryGifFadeInMs}
+            fadeOutMs={entryGifFadeMs}
+            durationMs={entryGifDurationMs}
+            removeGreen={entryGifRemoveGreen}
+            chromaTolerance={entryGifChromaTolerance}
             nonce={entryGifNonce}
-            onDone={() => setEntryGifNonce(null)}
+            onPhaseChange={handleEntryOverlayPhaseChange}
+            onDone={handleEntryOverlayDone}
           />
         )}
 
