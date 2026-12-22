@@ -72,7 +72,10 @@ export function ProfilePage() {
         return;
       }
 
-      const entryGifRes = await fetchEntryGifCustomization(data.id);
+      const entryGifRes = await fetchEntryGifCustomization(
+        data.id,
+        data.discord_id,
+      );
       if (cancelled) return;
 
       const entryGifFields = entryGifRes.found

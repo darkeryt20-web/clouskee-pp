@@ -431,29 +431,31 @@ export function DashboardPage() {
     }
 
     let cancelled = false;
-    fetchEntryGifCustomization(activeProfile.id).then((res) => {
-      if (cancelled) return;
-      const nextEnabled = res.data.entry_gif_enabled === true;
-      const nextUrl = res.data.entry_gif_url ?? '';
-      const nextFadeMs = clampEntryGifFadeMs(res.data.entry_gif_fade_ms);
-      const nextOpacity = clampEntryGifOpacity(res.data.entry_gif_opacity);
+    fetchEntryGifCustomization(activeProfile.id, activeProfile.discord_id).then(
+      (res) => {
+        if (cancelled) return;
+        const nextEnabled = res.data.entry_gif_enabled === true;
+        const nextUrl = res.data.entry_gif_url ?? '';
+        const nextFadeMs = clampEntryGifFadeMs(res.data.entry_gif_fade_ms);
+        const nextOpacity = clampEntryGifOpacity(res.data.entry_gif_opacity);
 
-      setEntryGifEnabled(nextEnabled);
-      setEntryGifUrl(nextUrl);
-      setEntryGifFadeMs(nextFadeMs);
-      setEntryGifOpacity(nextOpacity);
-      lastSavedEntryGifRef.current = {
-        entry_gif_enabled: nextEnabled,
-        entry_gif_url: nextUrl,
-        entry_gif_fade_ms: nextFadeMs,
-        entry_gif_opacity: nextOpacity,
-      };
-    });
+        setEntryGifEnabled(nextEnabled);
+        setEntryGifUrl(nextUrl);
+        setEntryGifFadeMs(nextFadeMs);
+        setEntryGifOpacity(nextOpacity);
+        lastSavedEntryGifRef.current = {
+          entry_gif_enabled: nextEnabled,
+          entry_gif_url: nextUrl,
+          entry_gif_fade_ms: nextFadeMs,
+          entry_gif_opacity: nextOpacity,
+        };
+      },
+    );
 
     return () => {
       cancelled = true;
     };
-  }, [activeProfile?.id]);
+  }, [activeProfile?.id, activeProfile?.discord_id]);
 
   // Re-verify Admin permission directly against Supabase profiles
   useEffect(() => {
