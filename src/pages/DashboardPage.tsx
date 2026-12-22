@@ -69,6 +69,12 @@ import {
   verifyAdminAccessInSupabase,
 } from '../lib/supabase';
 import {uploadToCloudinary} from '../lib/cloudinaryUpload.js';
+import {
+  isGifOrVideoFile,
+  isVideoMediaUrl,
+  optimizeMediaFile,
+  toOptimizedCloudinaryMp4Url,
+} from '../lib/mediaOptimizer';
 import {sanitizeExternalUrl} from '../lib/domain';
 import {SmartImage} from '../components/CloudinaryMedia';
 import {EntryGifOverlay} from '../components/EntryGifOverlay';
@@ -265,6 +271,7 @@ export function DashboardPage() {
     'bg' | 'audio' | 'cover' | 'avatar' | 'cursor' | 'entry_gif' | null
   >(null);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const [uploadStatus, setUploadStatus] = useState<string>('');
   const [uploadingLinkIconIdx, setUploadingLinkIconIdx] = useState<
     number | null
   >(null);
@@ -867,12 +874,11 @@ export function DashboardPage() {
     e.target.value = '';
     if (!file) return;
 
-    if (
-      target === 'entry_gif' &&
-      file.type !== 'image/gif' &&
-      !/\.gif$/i.test(file.name)
-    ) {
-      setErrorMessage('Please choose a valid animated .gif file.');
+    const mediaInfo = isGifOrVideoFile(file);
+    if (target === 'entry_gif' && !mediaInfo.isSupported) {
+      setErrorMessage(
+        'Please choose a valid .gif, .mp4, or .webm file for your entry splash.',
+      );
       return;
     }
 
@@ -880,6 +886,7 @@ export function DashboardPage() {
     setSaveMessage('');
     setUploadingField(target);
     setUploadProgress(0);
+    setUploadStatus('');
     try {
       const folderMap: Record<typeof target, string> = {
         bg: 'clouskee/backgrounds',
@@ -889,30 +896,84 @@ export function DashboardPage() {
         audio: 'clouskee/audio',
         entry_gif: 'clouskee/entry-gifs',
       };
+
+      const shouldOptimize =
+        (target === 'entry_gif' || target === 'bg') && mediaInfo.isSupported;
+
+      let fileToUpload: File = file;
+      let optimizedWithFfmpeg = false;
+      let convertedToMp4 = false;
+      let originalBytes = file.size;
+      let outputBytes = file.size;
+
+      if (shouldOptimize) {
+        const result = await optimizeMediaFile(file, {
+          mode: target === 'entry_gif' ? 'entry_splash' : 'background',
+          stripAudio: true,
+          onStatus: (status, pct) => {
+            setUploadStatus(status);
+            if (typeof pct === 'number') {
+              setUploadProgress(pct);
+            }
+          },
+        });
+        fileToUpload = result.file;
+        optimizedWithFfmpeg = result.optimizedWithFfmpeg;
+        convertedToMp4 = result.convertedToMp4;
+        originalBytes = result.originalSize;
+        outputBytes = result.outputSize;
+      }
+
+      setUploadStatus('Uploading...');
+      setUploadProgress(0);
+
+      const uploadAsVideo =
+        convertedToMp4 ||
+        fileToUpload.type.startsWith('video/') ||
+        (target === 'bg' && mediaInfo.isVideo);
+
       const resourceType =
-        target === 'bg' && file.type.startsWith('video/')
-          ? 'video'
-          : target === 'audio'
-            ? 'auto'
+        target === 'audio'
+          ? 'auto'
+          : uploadAsVideo
+            ? 'video'
             : target === 'entry_gif'
               ? 'image'
               : undefined;
 
-      const uploaded = await uploadToCloudinary(file, {
+      const uploaded = await uploadToCloudinary(fileToUpload, {
         folder: folderMap[target],
         resourceType,
         onProgress: (pct) => setUploadProgress(pct),
       });
 
-      const secureUrl = uploaded.secure_url;
+      let secureUrl = uploaded.secure_url;
       if (!secureUrl) {
         setErrorMessage('Upload failed to return a valid media asset.');
         return;
       }
 
+      // If client-side ffmpeg.wasm was skipped/unavailable, deliver via Cloudinary optimized H.264 MP4
+      if (shouldOptimize && !optimizedWithFfmpeg) {
+        secureUrl = toOptimizedCloudinaryMp4Url(secureUrl, {
+          maxWidth: target === 'entry_gif' ? 1280 : 1920,
+          stripAudio: true,
+        });
+        convertedToMp4 = isVideoMediaUrl(secureUrl);
+      }
+
+      const formatSizeMb = (bytes: number) =>
+        `${(bytes / (1024 * 1024)).toFixed(bytes < 1024 * 1024 ? 2 : 1)} MB`;
+      const optimizationNote =
+        shouldOptimize && optimizedWithFfmpeg && outputBytes < originalBytes
+          ? ` (${formatSizeMb(originalBytes)} → ${formatSizeMb(outputBytes)})`
+          : '';
+
       if (target === 'bg') {
         const nextBgType =
-          uploaded.resource_type === 'video' || file.type.startsWith('video/')
+          convertedToMp4 ||
+          uploaded.resource_type === 'video' ||
+          isVideoMediaUrl(secureUrl)
             ? 'video'
             : 'image';
         const nextPublicId = uploaded.public_id || '';
@@ -962,7 +1023,11 @@ export function DashboardPage() {
           entry_gif_opacity: clampEntryGifOpacity(entryGifOpacity),
         };
       }
-      setSaveMessage('Media uploaded & synced to your profile.');
+      setSaveMessage(
+        shouldOptimize
+          ? `Optimized MP4 uploaded & synced${optimizationNote}.`
+          : 'Media uploaded & synced to your profile.',
+      );
     } catch (err: unknown) {
       setErrorMessage(
         err instanceof Error
@@ -972,6 +1037,7 @@ export function DashboardPage() {
     } finally {
       setUploadingField(null);
       setUploadProgress(null);
+      setUploadStatus('');
     }
   };
 
@@ -2017,25 +2083,39 @@ export function DashboardPage() {
                           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                             <div className="flex items-center gap-2.5 min-w-0">
                               {sanitizeExternalUrl(entryGifUrl) ? (
-                                <img
-                                  src={sanitizeExternalUrl(entryGifUrl)!}
-                                  alt="Entry GIF thumbnail"
-                                  referrerPolicy="no-referrer"
-                                  className="w-10 h-10 rounded-lg object-cover border border-purple-500/30 shrink-0"
-                                />
+                                isVideoMediaUrl(entryGifUrl) ? (
+                                  <video
+                                    src={sanitizeExternalUrl(entryGifUrl)!}
+                                    autoPlay
+                                    muted
+                                    loop
+                                    playsInline
+                                    preload="metadata"
+                                    className="w-10 h-10 rounded-lg object-cover border border-purple-500/30 shrink-0 bg-black"
+                                  />
+                                ) : (
+                                  <img
+                                    src={sanitizeExternalUrl(entryGifUrl)!}
+                                    alt="Entry splash thumbnail"
+                                    referrerPolicy="no-referrer"
+                                    className="w-10 h-10 rounded-lg object-cover border border-purple-500/30 shrink-0"
+                                  />
+                                )
                               ) : (
                                 <div className="w-10 h-10 rounded-lg bg-purple-950/60 border border-purple-500/30 flex items-center justify-center shrink-0">
-                                  <ImageIcon className="w-4 h-4 text-purple-300" />
+                                  <Video className="w-4 h-4 text-purple-300" />
                                 </div>
                               )}
                               <div className="min-w-0">
                                 <p className="text-xs font-medium text-white truncate">
                                   {entryGifUrl.trim()
-                                    ? 'Animated GIF configured'
-                                    : 'No GIF uploaded yet'}
+                                    ? isVideoMediaUrl(entryGifUrl)
+                                      ? 'Optimized MP4 splash ready'
+                                      : 'Animated GIF configured'
+                                    : 'No splash media uploaded yet'}
                                 </p>
                                 <p className="text-[11px] text-slate-400">
-                                  Accepts .gif upload or valid https:// URL
+                                  Accepts .gif, .mp4, .webm (auto-optimized to MP4)
                                 </p>
                               </div>
                             </div>
@@ -2054,14 +2134,14 @@ export function DashboardPage() {
                                     <Upload className="w-3.5 h-3.5" />
                                     <span>
                                       {entryGifUrl.trim()
-                                        ? 'Replace GIF'
-                                        : 'Upload GIF'}
+                                        ? 'Replace Media'
+                                        : 'Upload GIF / MP4'}
                                     </span>
                                   </>
                                 )}
                                 <input
                                   type="file"
-                                  accept="image/gif,.gif"
+                                  accept="image/gif,video/mp4,video/webm"
                                   disabled={uploadingField !== null}
                                   onChange={(e) =>
                                     handleMediaUpload(e, 'entry_gif')
@@ -2077,7 +2157,7 @@ export function DashboardPage() {
                                     onClick={() =>
                                       handleRemoveMedia('entry_gif')
                                     }
-                                    aria-label="Remove entry GIF"
+                                    aria-label="Remove entry splash media"
                                     className="inline-flex items-center gap-1 rounded-xl bg-[#0b0615] hover:bg-rose-950/50 border border-purple-500/20 hover:border-rose-500/40 px-3 py-2 text-xs font-medium text-slate-300 hover:text-rose-200 cursor-pointer"
                                   >
                                     <Trash2 className="w-3.5 h-3.5" />
@@ -2090,7 +2170,9 @@ export function DashboardPage() {
                           {uploadingField === 'entry_gif' && (
                             <div className="space-y-1">
                               <div className="flex items-center justify-between text-[11px] font-mono text-purple-200 tabular-nums">
-                                <span>Uploading entry GIF...</span>
+                                <span>
+                                  {uploadStatus || 'Uploading...'}
+                                </span>
                                 <span>{uploadProgress ?? 0}%</span>
                               </div>
                               <div className="h-1.5 w-full rounded-full bg-purple-950/70 overflow-hidden">
@@ -2107,14 +2189,14 @@ export function DashboardPage() {
                               htmlFor="dash-entry-gif-url"
                               className="block text-[11px] font-medium text-slate-300 mb-1.5"
                             >
-                              Or paste direct GIF URL
+                              Or paste direct MP4 / GIF URL
                             </label>
                             <input
                               id="dash-entry-gif-url"
                               type="url"
                               value={entryGifUrl}
                               onChange={(e) => setEntryGifUrl(e.target.value)}
-                              placeholder="https://example.com/splash.gif"
+                              placeholder="https://example.com/splash.mp4"
                               className="w-full rounded-xl bg-[#0b0615] border border-purple-500/25 focus:border-purple-400 px-3.5 py-2 text-xs text-white focus:outline-none"
                             />
                           </div>
@@ -2343,7 +2425,7 @@ export function DashboardPage() {
                               type="file"
                               accept={
                                 bgType === 'video'
-                                  ? 'video/mp4,video/webm,video/quicktime'
+                                  ? 'image/gif,video/mp4,video/webm'
                                   : 'image/*'
                               }
                               disabled={uploadingField !== null}
@@ -2368,7 +2450,9 @@ export function DashboardPage() {
                       {uploadingField === 'bg' && (
                         <div className="space-y-1">
                           <div className="flex items-center justify-between text-[11px] font-mono text-purple-200 tabular-nums">
-                            <span>Uploading background media...</span>
+                            <span>
+                              {uploadStatus || 'Uploading background media...'}
+                            </span>
                             <span>{uploadProgress ?? 0}%</span>
                           </div>
                           <div className="h-1.5 w-full rounded-full bg-purple-950/70 overflow-hidden">
@@ -2381,7 +2465,7 @@ export function DashboardPage() {
                       )}
                       {bgType === 'video' && (
                         <p className="text-[11px] text-slate-400">
-                          Background videos are always muted by default for visitors. Uploading a new file replaces the previous background automatically.
+                          GIF, MP4, and WebM uploads are automatically optimized into muted streaming MP4s. Uploading a new file replaces the previous background automatically.
                         </p>
                       )}
                     </div>

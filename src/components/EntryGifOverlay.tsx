@@ -1,5 +1,6 @@
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {sanitizeExternalUrl} from '../lib/domain';
+import {isVideoMediaUrl} from '../lib/mediaOptimizer';
 import {
   clampEntryGifFadeMs,
   clampEntryGifOpacity,
@@ -13,7 +14,11 @@ interface EntryGifOverlayProps {
   onDone: () => void;
 }
 
-function buildFreshGifSrc(url: string, nonce: number): string {
+function buildFreshMediaSrc(url: string, nonce: number, isVideo: boolean): string {
+  if (isVideo) {
+    // Video elements restart deterministically via currentTime = 0; avoid busting CDN cache unnecessarily
+    return url;
+  }
   try {
     const parsed = new URL(url);
     parsed.searchParams.set('entry', String(nonce));
@@ -34,13 +39,15 @@ export function EntryGifOverlay({
   const safeBaseUrl = sanitizeExternalUrl(src);
   const safeFadeMs = clampEntryGifFadeMs(fadeMs);
   const safeOpacityRatio = clampEntryGifOpacity(opacity) / 100;
+  const isVideo = isVideoMediaUrl(safeBaseUrl);
 
-  const freshSrc = useMemo(
-    () => (safeBaseUrl ? buildFreshGifSrc(safeBaseUrl, nonce) : ''),
-    [safeBaseUrl, nonce],
+  const mediaSrc = useMemo(
+    () => (safeBaseUrl ? buildFreshMediaSrc(safeBaseUrl, nonce, isVideo) : ''),
+    [safeBaseUrl, nonce, isVideo],
   );
 
   const [fading, setFading] = useState(false);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
   const startedFadeRef = useRef(false);
   const holdTimerRef = useRef<number | null>(null);
   const unmountTimerRef = useRef<number | null>(null);
@@ -84,12 +91,24 @@ export function EntryGifOverlay({
     startedFadeRef.current = false;
     setFading(false);
 
-    if (!freshSrc) {
+    if (!mediaSrc) {
       onDoneRef.current();
       return;
     }
 
-    // Safety timer so slow or stuck GIFs never linger indefinitely
+    if (isVideo && videoRef.current) {
+      const el = videoRef.current;
+      el.defaultMuted = true;
+      el.muted = true;
+      try {
+        el.currentTime = 0;
+      } catch {
+        // Ignore seek errors before metadata is ready
+      }
+      el.play().catch(() => {});
+    }
+
+    // Safety timer so slow or stalled media never lingers indefinitely
     holdTimerRef.current = window.setTimeout(() => {
       startedFadeRef.current = true;
       setFading(true);
@@ -97,25 +116,30 @@ export function EntryGifOverlay({
         unmountTimerRef.current = null;
         onDoneRef.current();
       }, safeFadeMs + 40);
-    }, 2400);
+    }, 2800);
 
     return () => {
       clearTimers();
     };
-  }, [freshSrc, nonce, safeFadeMs]);
+  }, [mediaSrc, nonce, safeFadeMs, isVideo]);
 
-  if (!freshSrc) return null;
+  if (!mediaSrc) return null;
 
   const prefersReducedMotion =
     typeof window !== 'undefined' &&
     Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
 
-  const handleImageLoad = () => {
-    // Allow GIF to play cleanly before initiating fade out
-    beginFadeOut(prefersReducedMotion ? 220 : 1000);
+  const handleReadyToPlay = () => {
+    if (isVideo && videoRef.current) {
+      const el = videoRef.current;
+      el.defaultMuted = true;
+      el.muted = true;
+      el.play().catch(() => {});
+    }
+    beginFadeOut(prefersReducedMotion ? 220 : 1050);
   };
 
-  const handleImageError = () => {
+  const handleMediaError = () => {
     clearTimers();
     onDoneRef.current();
   };
@@ -131,17 +155,34 @@ export function EntryGifOverlay({
         willChange: 'opacity, transform',
       }}
     >
-      <img
-        key={`${nonce}-${freshSrc}`}
-        src={freshSrc}
-        alt=""
-        loading="eager"
-        decoding="async"
-        referrerPolicy="no-referrer"
-        onLoad={handleImageLoad}
-        onError={handleImageError}
-        className="w-full h-full object-cover object-center block"
-      />
+      {isVideo ? (
+        <video
+          ref={videoRef}
+          key={`${nonce}-${mediaSrc}`}
+          src={mediaSrc}
+          autoPlay
+          muted
+          loop
+          playsInline
+          preload="auto"
+          onLoadedData={handleReadyToPlay}
+          onCanPlay={handleReadyToPlay}
+          onError={handleMediaError}
+          className="w-full h-full object-cover object-center block"
+        />
+      ) : (
+        <img
+          key={`${nonce}-${mediaSrc}`}
+          src={mediaSrc}
+          alt=""
+          loading="eager"
+          decoding="async"
+          referrerPolicy="no-referrer"
+          onLoad={handleReadyToPlay}
+          onError={handleMediaError}
+          className="w-full h-full object-cover object-center block"
+        />
+      )}
     </div>
   );
 }

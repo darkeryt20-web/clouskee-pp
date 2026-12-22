@@ -177,7 +177,7 @@ export function SmartBackgroundVideo({
         loop
         muted
         playsInline
-        preload="auto"
+        preload="metadata"
         onLoadedMetadata={enforceMutedAndPlay}
         onCanPlay={enforceMutedAndPlay}
         className={className}
@@ -194,7 +194,7 @@ export function SmartBackgroundVideo({
       loop
       muted
       playsInline
-      preload="auto"
+      preload="metadata"
       onLoadedMetadata={enforceMutedAndPlay}
       onCanPlay={enforceMutedAndPlay}
       className={className}
