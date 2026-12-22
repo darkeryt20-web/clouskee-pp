@@ -43,11 +43,20 @@ import {useAuth} from '../context/AuthContext';
 import {auth} from '../lib/firebase';
 import {
   clampDiscordActivityZIndex,
+  clampEntryGifFadeMs,
+  clampEntryGifOpacity,
   CustomCursorStyle,
   DISCORD_ACTIVITY_Z_DEFAULT,
   DISCORD_ACTIVITY_Z_MAX,
   DISCORD_ACTIVITY_Z_MIN,
   DiscordActivitySnapshot,
+  ENTRY_GIF_FADE_DEFAULT_MS,
+  ENTRY_GIF_FADE_MAX_MS,
+  ENTRY_GIF_FADE_MIN_MS,
+  ENTRY_GIF_OPACITY_DEFAULT,
+  ENTRY_GIF_OPACITY_MAX,
+  ENTRY_GIF_OPACITY_MIN,
+  fetchEntryGifCustomization,
   GlobalNameEffect,
   hasPremiumAccess,
   MusicCardPosition,
@@ -55,12 +64,14 @@ import {
   PageTitleMode,
   ProfileLinkItem,
   ProfileRecord,
+  saveEntryGifCustomization,
   SocialPresetKey,
   verifyAdminAccessInSupabase,
 } from '../lib/supabase';
 import {uploadToCloudinary} from '../lib/cloudinaryUpload.js';
 import {sanitizeExternalUrl} from '../lib/domain';
 import {SmartImage} from '../components/CloudinaryMedia';
+import {EntryGifOverlay} from '../components/EntryGifOverlay';
 import {LoadingSpinner} from '../components/LoadingSpinner';
 import {
   ALLOWED_PROFILE_FONTS,
@@ -188,6 +199,17 @@ export function DashboardPage() {
   const [typewriterTexts, setTypewriterTexts] = useState<string[]>([]);
   const [clickToEnterEnabled, setClickToEnterEnabled] = useState(true);
   const [clickToEnterText, setClickToEnterText] = useState('Click to Enter');
+  const [entryGifEnabled, setEntryGifEnabled] = useState(false);
+  const [entryGifUrl, setEntryGifUrl] = useState('');
+  const [entryGifFadeMs, setEntryGifFadeMs] = useState(
+    ENTRY_GIF_FADE_DEFAULT_MS,
+  );
+  const [entryGifOpacity, setEntryGifOpacity] = useState(
+    ENTRY_GIF_OPACITY_DEFAULT,
+  );
+  const [entryGifPreviewNonce, setEntryGifPreviewNonce] = useState<
+    number | null
+  >(null);
   const [showViewsCount, setShowViewsCount] = useState(true);
 
   // Appearance & Background + Custom Cursor state
@@ -240,7 +262,7 @@ export function DashboardPage() {
 
   // UI feedback states
   const [uploadingField, setUploadingField] = useState<
-    'bg' | 'audio' | 'cover' | 'avatar' | 'cursor' | null
+    'bg' | 'audio' | 'cover' | 'avatar' | 'cursor' | 'entry_gif' | null
   >(null);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [uploadingLinkIconIdx, setUploadingLinkIconIdx] = useState<
@@ -256,6 +278,17 @@ export function DashboardPage() {
   const [showLightningUpgradePrompt, setShowLightningUpgradePrompt] =
     useState(false);
   const hydratedProfileIdRef = useRef<string | null>(null);
+  const lastSavedEntryGifRef = useRef<{
+    entry_gif_enabled: boolean;
+    entry_gif_url: string;
+    entry_gif_fade_ms: number;
+    entry_gif_opacity: number;
+  }>({
+    entry_gif_enabled: false,
+    entry_gif_url: '',
+    entry_gif_fade_ms: ENTRY_GIF_FADE_DEFAULT_MS,
+    entry_gif_opacity: ENTRY_GIF_OPACITY_DEFAULT,
+  });
 
   useEffect(() => {
     if (!activeProfile) {
@@ -374,6 +407,47 @@ export function DashboardPage() {
     setDiscordActivity(activeProfile.discord_activity ?? null);
   }, [activeProfile, activeProfile?.discord_activity]);
 
+  // Load Entry GIF settings exclusively from `user_customizations`
+  useEffect(() => {
+    if (!activeProfile?.id) {
+      setEntryGifEnabled(false);
+      setEntryGifUrl('');
+      setEntryGifFadeMs(ENTRY_GIF_FADE_DEFAULT_MS);
+      setEntryGifOpacity(ENTRY_GIF_OPACITY_DEFAULT);
+      lastSavedEntryGifRef.current = {
+        entry_gif_enabled: false,
+        entry_gif_url: '',
+        entry_gif_fade_ms: ENTRY_GIF_FADE_DEFAULT_MS,
+        entry_gif_opacity: ENTRY_GIF_OPACITY_DEFAULT,
+      };
+      return;
+    }
+
+    let cancelled = false;
+    fetchEntryGifCustomization(activeProfile.id).then((res) => {
+      if (cancelled) return;
+      const nextEnabled = res.data.entry_gif_enabled === true;
+      const nextUrl = res.data.entry_gif_url ?? '';
+      const nextFadeMs = clampEntryGifFadeMs(res.data.entry_gif_fade_ms);
+      const nextOpacity = clampEntryGifOpacity(res.data.entry_gif_opacity);
+
+      setEntryGifEnabled(nextEnabled);
+      setEntryGifUrl(nextUrl);
+      setEntryGifFadeMs(nextFadeMs);
+      setEntryGifOpacity(nextOpacity);
+      lastSavedEntryGifRef.current = {
+        entry_gif_enabled: nextEnabled,
+        entry_gif_url: nextUrl,
+        entry_gif_fade_ms: nextFadeMs,
+        entry_gif_opacity: nextOpacity,
+      };
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeProfile?.id]);
+
   // Re-verify Admin permission directly against Supabase profiles
   useEffect(() => {
     if (!activeProfile) {
@@ -485,6 +559,10 @@ export function DashboardPage() {
       typewriter_texts: typewriterTexts,
       click_to_enter_enabled: clickToEnterEnabled,
       click_to_enter_text: clickToEnterText.trim() || 'Click to Enter',
+      entry_gif_enabled: entryGifEnabled,
+      entry_gif_url: entryGifUrl.trim() || null,
+      entry_gif_fade_ms: clampEntryGifFadeMs(entryGifFadeMs),
+      entry_gif_opacity: clampEntryGifOpacity(entryGifOpacity),
       show_profile_link: false,
       show_views_count: showViewsCount,
       bg_type: bgType,
@@ -544,6 +622,10 @@ export function DashboardPage() {
     typewriterTexts,
     clickToEnterEnabled,
     clickToEnterText,
+    entryGifEnabled,
+    entryGifUrl,
+    entryGifFadeMs,
+    entryGifOpacity,
     showViewsCount,
     bgType,
     bgUrl,
@@ -687,8 +769,17 @@ export function DashboardPage() {
     }
   };
 
+  const getSessionIdentity = () => ({
+    firebaseUid:
+      auth?.currentUser?.uid ??
+      firebaseUser?.uid ??
+      activeProfile.firebase_uid ??
+      null,
+    discordId: activeProfile.discord_id ?? null,
+  });
+
   const clearMediaInDraftAndDb = async (
-    target: 'bg' | 'audio' | 'cover' | 'avatar' | 'cursor',
+    target: 'bg' | 'audio' | 'cover' | 'avatar' | 'cursor' | 'entry_gif',
     nextBgType?: 'none' | 'image' | 'video',
   ) => {
     if (target === 'bg') {
@@ -714,6 +805,27 @@ export function DashboardPage() {
     } else if (target === 'audio') {
       setMusicUrl('');
       await updateOwnProfile({music_url: null});
+    } else if (target === 'entry_gif') {
+      setEntryGifUrl('');
+      const res = await saveEntryGifCustomization(
+        activeProfile.id,
+        {
+          entry_gif_enabled: entryGifEnabled,
+          entry_gif_url: null,
+          entry_gif_fade_ms: clampEntryGifFadeMs(entryGifFadeMs),
+          entry_gif_opacity: clampEntryGifOpacity(entryGifOpacity),
+        },
+        getSessionIdentity(),
+      );
+      if (res.error) {
+        throw new Error(res.error);
+      }
+      lastSavedEntryGifRef.current = {
+        entry_gif_enabled: entryGifEnabled,
+        entry_gif_url: '',
+        entry_gif_fade_ms: clampEntryGifFadeMs(entryGifFadeMs),
+        entry_gif_opacity: clampEntryGifOpacity(entryGifOpacity),
+      };
     }
   };
 
@@ -733,7 +845,7 @@ export function DashboardPage() {
   };
 
   const handleRemoveMedia = async (
-    target: 'bg' | 'audio' | 'cover' | 'avatar' | 'cursor',
+    target: 'bg' | 'audio' | 'cover' | 'avatar' | 'cursor' | 'entry_gif',
   ) => {
     setErrorMessage('');
     setSaveMessage('');
@@ -749,11 +861,20 @@ export function DashboardPage() {
 
   const handleMediaUpload = async (
     e: ChangeEvent<HTMLInputElement>,
-    target: 'bg' | 'audio' | 'cover' | 'avatar' | 'cursor',
+    target: 'bg' | 'audio' | 'cover' | 'avatar' | 'cursor' | 'entry_gif',
   ) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+
+    if (
+      target === 'entry_gif' &&
+      file.type !== 'image/gif' &&
+      !/\.gif$/i.test(file.name)
+    ) {
+      setErrorMessage('Please choose a valid animated .gif file.');
+      return;
+    }
 
     setErrorMessage('');
     setSaveMessage('');
@@ -766,13 +887,16 @@ export function DashboardPage() {
         cursor: 'clouskee/cursors',
         cover: 'clouskee/covers',
         audio: 'clouskee/audio',
+        entry_gif: 'clouskee/entry-gifs',
       };
       const resourceType =
         target === 'bg' && file.type.startsWith('video/')
           ? 'video'
           : target === 'audio'
             ? 'auto'
-            : undefined;
+            : target === 'entry_gif'
+              ? 'image'
+              : undefined;
 
       const uploaded = await uploadToCloudinary(file, {
         folder: folderMap[target],
@@ -816,6 +940,27 @@ export function DashboardPage() {
           custom_cursor_url: secureUrl,
           custom_cursor_style: 'custom_image',
         });
+      } else if (target === 'entry_gif') {
+        setEntryGifUrl(secureUrl);
+        const res = await saveEntryGifCustomization(
+          activeProfile.id,
+          {
+            entry_gif_enabled: entryGifEnabled,
+            entry_gif_url: secureUrl,
+            entry_gif_fade_ms: clampEntryGifFadeMs(entryGifFadeMs),
+            entry_gif_opacity: clampEntryGifOpacity(entryGifOpacity),
+          },
+          getSessionIdentity(),
+        );
+        if (res.error) {
+          throw new Error(res.error);
+        }
+        lastSavedEntryGifRef.current = {
+          entry_gif_enabled: entryGifEnabled,
+          entry_gif_url: secureUrl,
+          entry_gif_fade_ms: clampEntryGifFadeMs(entryGifFadeMs),
+          entry_gif_opacity: clampEntryGifOpacity(entryGifOpacity),
+        };
       }
       setSaveMessage('Media uploaded & synced to your profile.');
     } catch (err: unknown) {
@@ -1043,6 +1188,26 @@ export function DashboardPage() {
       .map((line) => line.trim())
       .filter(Boolean);
 
+    let safeEntryGifUrl: string | null = null;
+    if (entryGifUrl.trim()) {
+      const checked = sanitizeExternalUrl(entryGifUrl);
+      if (!checked) {
+        setErrorMessage(
+          'Entry GIF URL must start with https:// or http://.',
+        );
+        return;
+      }
+      safeEntryGifUrl = checked;
+    }
+
+    const nextEntryGifFadeMs = clampEntryGifFadeMs(entryGifFadeMs);
+    const nextEntryGifOpacity = clampEntryGifOpacity(entryGifOpacity);
+    const entryGifChanged =
+      entryGifEnabled !== lastSavedEntryGifRef.current.entry_gif_enabled ||
+      (safeEntryGifUrl ?? '') !== lastSavedEntryGifRef.current.entry_gif_url ||
+      nextEntryGifFadeMs !== lastSavedEntryGifRef.current.entry_gif_fade_ms ||
+      nextEntryGifOpacity !== lastSavedEntryGifRef.current.entry_gif_opacity;
+
     setSaving(true);
     try {
       await updateOwnProfile({
@@ -1102,6 +1267,29 @@ export function DashboardPage() {
         ),
         links: sanitizedLinks,
       });
+
+      if (entryGifChanged) {
+        const entryGifRes = await saveEntryGifCustomization(
+          activeProfile.id,
+          {
+            entry_gif_enabled: entryGifEnabled,
+            entry_gif_url: safeEntryGifUrl,
+            entry_gif_fade_ms: nextEntryGifFadeMs,
+            entry_gif_opacity: nextEntryGifOpacity,
+          },
+          getSessionIdentity(),
+        );
+        if (entryGifRes.error) {
+          throw new Error(entryGifRes.error);
+        }
+        lastSavedEntryGifRef.current = {
+          entry_gif_enabled: entryGifEnabled,
+          entry_gif_url: safeEntryGifUrl ?? '',
+          entry_gif_fade_ms: nextEntryGifFadeMs,
+          entry_gif_opacity: nextEntryGifOpacity,
+        };
+      }
+
       setSaveMessage('All profile changes saved and published.');
     } catch (err: unknown) {
       setErrorMessage(
@@ -1787,6 +1975,244 @@ export function DashboardPage() {
                         />
                       </div>
                     )}
+
+                    {/* Entry GIF / Splash Transition */}
+                    <div className="pt-3 border-t border-purple-500/15 space-y-3.5">
+                      <div className="flex items-center justify-between gap-3">
+                        <div>
+                          <p className="text-xs font-semibold text-white">
+                            Entry GIF / Splash Transition
+                          </p>
+                          <p className="text-[11px] text-slate-400">
+                            Play a full-screen animated GIF once when visitors click to enter, then fade smoothly into your profile.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={entryGifEnabled}
+                          onClick={() => setEntryGifEnabled((p) => !p)}
+                          className={`w-11 h-6 rounded-full transition-colors p-0.5 cursor-pointer shrink-0 ${
+                            entryGifEnabled ? 'bg-purple-600' : 'bg-slate-700'
+                          }`}
+                        >
+                          <span
+                            className={`block w-5 h-5 rounded-full bg-white transition-transform ${
+                              entryGifEnabled
+                                ? 'translate-x-5'
+                                : 'translate-x-0'
+                            }`}
+                          />
+                        </button>
+                      </div>
+
+                      {entryGifEnabled && (
+                        <div className="space-y-3">
+                          {!clickToEnterEnabled && (
+                            <p className="text-[11px] text-amber-200/90">
+                              Turn on Click to Enter above so visitors can trigger your Entry GIF splash transition.
+                            </p>
+                          )}
+
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              {sanitizeExternalUrl(entryGifUrl) ? (
+                                <img
+                                  src={sanitizeExternalUrl(entryGifUrl)!}
+                                  alt="Entry GIF thumbnail"
+                                  referrerPolicy="no-referrer"
+                                  className="w-10 h-10 rounded-lg object-cover border border-purple-500/30 shrink-0"
+                                />
+                              ) : (
+                                <div className="w-10 h-10 rounded-lg bg-purple-950/60 border border-purple-500/30 flex items-center justify-center shrink-0">
+                                  <ImageIcon className="w-4 h-4 text-purple-300" />
+                                </div>
+                              )}
+                              <div className="min-w-0">
+                                <p className="text-xs font-medium text-white truncate">
+                                  {entryGifUrl.trim()
+                                    ? 'Animated GIF configured'
+                                    : 'No GIF uploaded yet'}
+                                </p>
+                                <p className="text-[11px] text-slate-400">
+                                  Accepts .gif upload or valid https:// URL
+                                </p>
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2 shrink-0">
+                              <label className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#160b29] hover:bg-[#1f1038] border border-purple-500/30 px-3.5 py-2 text-xs font-semibold text-purple-100 cursor-pointer shrink-0">
+                                {uploadingField === 'entry_gif' ? (
+                                  <>
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                    <span className="font-mono tabular-nums">
+                                      {uploadProgress ?? 0}%
+                                    </span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Upload className="w-3.5 h-3.5" />
+                                    <span>
+                                      {entryGifUrl.trim()
+                                        ? 'Replace GIF'
+                                        : 'Upload GIF'}
+                                    </span>
+                                  </>
+                                )}
+                                <input
+                                  type="file"
+                                  accept="image/gif,.gif"
+                                  disabled={uploadingField !== null}
+                                  onChange={(e) =>
+                                    handleMediaUpload(e, 'entry_gif')
+                                  }
+                                  className="hidden"
+                                />
+                              </label>
+
+                              {entryGifUrl.trim() &&
+                                uploadingField !== 'entry_gif' && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleRemoveMedia('entry_gif')
+                                    }
+                                    aria-label="Remove entry GIF"
+                                    className="inline-flex items-center gap-1 rounded-xl bg-[#0b0615] hover:bg-rose-950/50 border border-purple-500/20 hover:border-rose-500/40 px-3 py-2 text-xs font-medium text-slate-300 hover:text-rose-200 cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                    <span>Remove</span>
+                                  </button>
+                                )}
+                            </div>
+                          </div>
+
+                          {uploadingField === 'entry_gif' && (
+                            <div className="space-y-1">
+                              <div className="flex items-center justify-between text-[11px] font-mono text-purple-200 tabular-nums">
+                                <span>Uploading entry GIF...</span>
+                                <span>{uploadProgress ?? 0}%</span>
+                              </div>
+                              <div className="h-1.5 w-full rounded-full bg-purple-950/70 overflow-hidden">
+                                <div
+                                  className="h-full rounded-full bg-gradient-to-r from-[#7c3aed] to-[#a855f7] transition-[width] duration-150"
+                                  style={{width: `${uploadProgress ?? 0}%`}}
+                                />
+                              </div>
+                            </div>
+                          )}
+
+                          <div>
+                            <label
+                              htmlFor="dash-entry-gif-url"
+                              className="block text-[11px] font-medium text-slate-300 mb-1.5"
+                            >
+                              Or paste direct GIF URL
+                            </label>
+                            <input
+                              id="dash-entry-gif-url"
+                              type="url"
+                              value={entryGifUrl}
+                              onChange={(e) => setEntryGifUrl(e.target.value)}
+                              placeholder="https://example.com/splash.gif"
+                              className="w-full rounded-xl bg-[#0b0615] border border-purple-500/25 focus:border-purple-400 px-3.5 py-2 text-xs text-white focus:outline-none"
+                            />
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                            <div className="rounded-xl bg-[#0b0615] border border-purple-500/20 p-3 space-y-2">
+                              <div className="flex items-center justify-between gap-2 text-xs">
+                                <label
+                                  htmlFor="dash-entry-gif-fade"
+                                  className="text-slate-300"
+                                >
+                                  Fade Out Time
+                                </label>
+                                <span className="font-mono text-purple-300 tabular-nums">
+                                  {entryGifFadeMs}ms
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-2.5">
+                                <input
+                                  id="dash-entry-gif-fade"
+                                  type="range"
+                                  min={ENTRY_GIF_FADE_MIN_MS}
+                                  max={ENTRY_GIF_FADE_MAX_MS}
+                                  step={50}
+                                  value={entryGifFadeMs}
+                                  onChange={(e) =>
+                                    setEntryGifFadeMs(
+                                      clampEntryGifFadeMs(e.target.value),
+                                    )
+                                  }
+                                  className="flex-1 accent-purple-500 cursor-pointer"
+                                />
+                                <input
+                                  type="number"
+                                  min={ENTRY_GIF_FADE_MIN_MS}
+                                  max={ENTRY_GIF_FADE_MAX_MS}
+                                  step={50}
+                                  aria-label="Fade out time in milliseconds"
+                                  value={entryGifFadeMs}
+                                  onChange={(e) =>
+                                    setEntryGifFadeMs(
+                                      clampEntryGifFadeMs(e.target.value),
+                                    )
+                                  }
+                                  className="w-20 rounded-lg bg-[#07030d] border border-purple-500/25 px-2 py-1 text-right font-mono text-xs text-white tabular-nums focus:outline-none"
+                                />
+                              </div>
+                            </div>
+
+                            <div className="rounded-xl bg-[#0b0615] border border-purple-500/20 p-3 space-y-2">
+                              <div className="flex items-center justify-between gap-2 text-xs">
+                                <label
+                                  htmlFor="dash-entry-gif-opacity"
+                                  className="text-slate-300"
+                                >
+                                  Overlay Opacity
+                                </label>
+                                <span className="font-mono text-purple-300 tabular-nums">
+                                  {entryGifOpacity}%
+                                </span>
+                              </div>
+                              <input
+                                id="dash-entry-gif-opacity"
+                                type="range"
+                                min={ENTRY_GIF_OPACITY_MIN}
+                                max={ENTRY_GIF_OPACITY_MAX}
+                                step={1}
+                                value={entryGifOpacity}
+                                onChange={(e) =>
+                                  setEntryGifOpacity(
+                                    clampEntryGifOpacity(e.target.value),
+                                  )
+                                }
+                                className="w-full accent-purple-500 cursor-pointer"
+                              />
+                              <p className="text-[10px] text-slate-400">
+                                0% transparent — 100% solid
+                              </p>
+                            </div>
+                          </div>
+
+                          {sanitizeExternalUrl(entryGifUrl) && (
+                            <div className="flex justify-end">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEntryGifPreviewNonce(Date.now())
+                                }
+                                className="inline-flex items-center gap-1.5 rounded-xl bg-purple-600/20 hover:bg-purple-600/35 border border-purple-400/35 px-3.5 py-2 text-xs font-semibold text-purple-100 cursor-pointer transition-colors"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                                <span>Preview Transition</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
 
                     <div className="pt-3 border-t border-purple-500/15 flex items-center justify-between gap-3">
                       <div>
@@ -3492,6 +3918,17 @@ export function DashboardPage() {
           </button>
         </div>
       )}
+      {/* Live Entry GIF Transition Preview */}
+      {entryGifPreviewNonce !== null &&
+        sanitizeExternalUrl(entryGifUrl) && (
+          <EntryGifOverlay
+            src={entryGifUrl}
+            opacity={entryGifOpacity}
+            fadeMs={entryGifFadeMs}
+            nonce={entryGifPreviewNonce}
+            onDone={() => setEntryGifPreviewNonce(null)}
+          />
+        )}
     </div>
   );
 }

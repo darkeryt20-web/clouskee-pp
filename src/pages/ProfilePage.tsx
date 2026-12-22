@@ -3,7 +3,9 @@ import {Link, useParams} from 'react-router-dom';
 import {Loader2, Sparkles} from 'lucide-react';
 import {useAuth} from '../context/AuthContext';
 import {
+  DEFAULT_ENTRY_GIF_CUSTOMIZATION,
   DiscordActivitySnapshot,
+  fetchEntryGifCustomization,
   getProfileByUsername,
   isSupabaseConfigured,
   ProfileRecord,
@@ -70,7 +72,17 @@ export function ProfilePage() {
         return;
       }
 
-      setProfile(data);
+      const entryGifRes = await fetchEntryGifCustomization(data.id);
+      if (cancelled) return;
+
+      const entryGifFields = entryGifRes.found
+        ? entryGifRes.data
+        : DEFAULT_ENTRY_GIF_CUSTOMIZATION;
+
+      setProfile({
+        ...data,
+        ...entryGifFields,
+      });
       setLoading(false);
 
       // Strictly record at most 1 view per IP address exclusively on /:username

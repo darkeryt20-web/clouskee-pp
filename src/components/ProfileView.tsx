@@ -2,6 +2,8 @@ import {MouseEvent, useEffect, useMemo, useRef, useState} from 'react';
 import {Eye} from 'lucide-react';
 import {
   clampDiscordActivityZIndex,
+  clampEntryGifFadeMs,
+  clampEntryGifOpacity,
   CustomCursorStyle,
   CustomRoleBadge,
   GlobalNameEffect,
@@ -24,6 +26,7 @@ import {
 import {CustomCursorLayer, useFinePointer} from './CustomCursorLayer';
 import {LightningCursorCanvas} from './LightningCursorCanvas';
 import {SmartBackgroundVideo, SmartImage} from './CloudinaryMedia';
+import {EntryGifOverlay} from './EntryGifOverlay';
 import {usePerformanceProfile} from '../hooks/usePerformanceProfile';
 
 const DEFAULT_DOCUMENT_TITLE =
@@ -287,11 +290,16 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
   const clickToEnterEnabled = profile.click_to_enter_enabled !== false;
   const clickToEnterText =
     profile.click_to_enter_text?.trim() || 'Click to Enter';
+  const entryGifEnabled = Boolean(profile.entry_gif_enabled);
+  const safeEntryGifUrl = sanitizeExternalUrl(profile.entry_gif_url);
+  const entryGifFadeMs = clampEntryGifFadeMs(profile.entry_gif_fade_ms);
+  const entryGifOpacity = clampEntryGifOpacity(profile.entry_gif_opacity);
 
   const [hasEntered, setHasEntered] = useState(
     () => isPreview || !clickToEnterEnabled,
   );
   const [gateExiting, setGateExiting] = useState(false);
+  const [entryGifNonce, setEntryGifNonce] = useState<number | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -415,6 +423,7 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
       gateTimerRef.current = null;
     }
     setGateExiting(false);
+    setEntryGifNonce(null);
     if (isPreview || !clickToEnterEnabled) {
       setHasEntered(true);
     } else {
@@ -470,7 +479,14 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
   ]);
 
   const handleEnterSite = () => {
-    if (reduceAnimations) {
+    const shouldShowEntryGif =
+      !isPreview && entryGifEnabled && Boolean(safeEntryGifUrl);
+
+    if (shouldShowEntryGif) {
+      setEntryGifNonce(Date.now());
+      setGateExiting(false);
+      setHasEntered(true);
+    } else if (reduceAnimations) {
       setHasEntered(true);
     } else if (!gateExiting) {
       setGateExiting(true);
@@ -942,7 +958,7 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
             }
           }}
           aria-label={clickToEnterText}
-          className={`fixed inset-0 z-50 bg-black/85 flex items-center justify-center px-6 cursor-pointer select-none transition-opacity duration-300 ${
+          className={`fixed inset-0 h-[100dvh] z-50 bg-black/85 flex items-center justify-center px-6 cursor-pointer select-none transition-opacity duration-300 ${
             constrainedGpu ? '' : 'backdrop-blur-md'
           } ${gateExiting ? 'opacity-0 pointer-events-none' : 'opacity-100'}`}
           style={{
@@ -954,6 +970,20 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
           </span>
         </div>
       )}
+
+      {/* Full-Screen Entry GIF Splash Transition (Strict DB-Only, Never Uses Default/Stock GIF) */}
+      {!isPreview &&
+        entryGifEnabled &&
+        Boolean(safeEntryGifUrl) &&
+        entryGifNonce !== null && (
+          <EntryGifOverlay
+            src={safeEntryGifUrl}
+            opacity={entryGifOpacity}
+            fadeMs={entryGifFadeMs}
+            nonce={entryGifNonce}
+            onDone={() => setEntryGifNonce(null)}
+          />
+        )}
 
       {/* Electric Lightning & Click Shockwave Canvas Overlay */}
       <LightningCursorCanvas

@@ -126,6 +126,68 @@ export function normalizeDiscordActivityPosition(
   return 'profile_card_bottom';
 }
 
+export const ENTRY_GIF_FADE_MIN_MS = 200;
+export const ENTRY_GIF_FADE_MAX_MS = 3000;
+export const ENTRY_GIF_FADE_DEFAULT_MS = 900;
+export const ENTRY_GIF_OPACITY_MIN = 0;
+export const ENTRY_GIF_OPACITY_MAX = 100;
+export const ENTRY_GIF_OPACITY_DEFAULT = 100;
+
+export interface EntryGifCustomization {
+  entry_gif_enabled: boolean;
+  entry_gif_url: string | null;
+  entry_gif_fade_ms: number;
+  entry_gif_opacity: number;
+}
+
+export const DEFAULT_ENTRY_GIF_CUSTOMIZATION: EntryGifCustomization = {
+  entry_gif_enabled: false,
+  entry_gif_url: null,
+  entry_gif_fade_ms: ENTRY_GIF_FADE_DEFAULT_MS,
+  entry_gif_opacity: ENTRY_GIF_OPACITY_DEFAULT,
+};
+
+export function clampEntryGifFadeMs(value: unknown): number {
+  const numeric = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(numeric)) return ENTRY_GIF_FADE_DEFAULT_MS;
+  return Math.min(
+    ENTRY_GIF_FADE_MAX_MS,
+    Math.max(ENTRY_GIF_FADE_MIN_MS, Math.round(numeric)),
+  );
+}
+
+export function clampEntryGifOpacity(value: unknown): number {
+  const numeric = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(numeric)) return ENTRY_GIF_OPACITY_DEFAULT;
+  return Math.min(
+    ENTRY_GIF_OPACITY_MAX,
+    Math.max(ENTRY_GIF_OPACITY_MIN, Math.round(numeric)),
+  );
+}
+
+export function sanitizeEntryGifCustomization(
+  input: Partial<EntryGifCustomization> | null | undefined,
+): EntryGifCustomization {
+  let safeUrl: string | null = null;
+  const rawUrl = input?.entry_gif_url;
+  if (typeof rawUrl === 'string' && rawUrl.trim()) {
+    const checked = sanitizeExternalUrl(rawUrl);
+    if (!checked) {
+      throw new Error(
+        'Entry GIF URL must start with https:// or http://.',
+      );
+    }
+    safeUrl = checked;
+  }
+
+  return {
+    entry_gif_enabled: Boolean(input?.entry_gif_enabled),
+    entry_gif_url: safeUrl,
+    entry_gif_fade_ms: clampEntryGifFadeMs(input?.entry_gif_fade_ms),
+    entry_gif_opacity: clampEntryGifOpacity(input?.entry_gif_opacity),
+  };
+}
+
 export interface ProfileRecord {
   id: string;
   firebase_uid: string | null;
@@ -162,6 +224,10 @@ export interface ProfileRecord {
   typewriter_texts: string[] | null;
   click_to_enter_enabled: boolean | null;
   click_to_enter_text: string | null;
+  entry_gif_enabled?: boolean | null;
+  entry_gif_url?: string | null;
+  entry_gif_fade_ms?: number | null;
+  entry_gif_opacity?: number | null;
   show_profile_link: boolean | null;
   show_views_count: boolean | null;
   bg_type: 'none' | 'image' | 'video' | null;
@@ -226,6 +292,11 @@ const PROTECTED_PROFILE_KEYS = new Set<string>([
   'firebase_uid',
   'discord_id',
   'discord_activity',
+  // Entry GIF settings live exclusively in `user_customizations`, never `profiles`
+  'entry_gif_enabled',
+  'entry_gif_url',
+  'entry_gif_fade_ms',
+  'entry_gif_opacity',
 ]);
 
 const URL_PROFILE_KEYS = [
@@ -1062,3 +1133,183 @@ export async function fetchDiscordActivitySnapshot(
   };
 }
 
+const ENTRY_GIF_SELECT_COLUMNS =
+  'entry_gif_enabled, entry_gif_url, entry_gif_fade_ms, entry_gif_opacity';
+
+function parseEntryGifRow(
+  row: Record<string, unknown> | null | undefined,
+): EntryGifCustomization {
+  if (!row) return {...DEFAULT_ENTRY_GIF_CUSTOMIZATION};
+
+  const rawUrl =
+    typeof row.entry_gif_url === 'string' && row.entry_gif_url.trim()
+      ? sanitizeExternalUrl(row.entry_gif_url)
+      : null;
+
+  return {
+    entry_gif_enabled: row.entry_gif_enabled === true,
+    entry_gif_url: rawUrl,
+    entry_gif_fade_ms: clampEntryGifFadeMs(row.entry_gif_fade_ms),
+    entry_gif_opacity: clampEntryGifOpacity(row.entry_gif_opacity),
+  };
+}
+
+function isMissingSchemaObjectError(error: {
+  code?: string;
+  message?: string;
+}): boolean {
+  const code = error.code ?? '';
+  const msg = (error.message ?? '').toLowerCase();
+  return (
+    code === '42P01' ||
+    code === '42703' ||
+    code === 'PGRST204' ||
+    code === 'PGRST205' ||
+    msg.includes('does not exist') ||
+    msg.includes('could not find the table') ||
+    msg.includes('schema cache')
+  );
+}
+
+export async function fetchEntryGifCustomization(
+  profileId: string | null | undefined,
+): Promise<{
+  data: EntryGifCustomization;
+  found: boolean;
+  schemaMissing?: boolean;
+  error?: string;
+}> {
+  if (!supabase || !profileId || profileId.startsWith('local-')) {
+    return {data: {...DEFAULT_ENTRY_GIF_CUSTOMIZATION}, found: false};
+  }
+
+  const {data, error} = await supabase
+    .from('user_customizations')
+    .select(ENTRY_GIF_SELECT_COLUMNS)
+    .eq('profile_id', profileId)
+    .maybeSingle();
+
+  if (error) {
+    if (isMissingSchemaObjectError(error)) {
+      return {
+        data: {...DEFAULT_ENTRY_GIF_CUSTOMIZATION},
+        found: false,
+        schemaMissing: true,
+        error: error.message,
+      };
+    }
+    return {
+      data: {...DEFAULT_ENTRY_GIF_CUSTOMIZATION},
+      found: false,
+      error: error.message,
+    };
+  }
+
+  if (!data) {
+    return {data: {...DEFAULT_ENTRY_GIF_CUSTOMIZATION}, found: false};
+  }
+
+  return {
+    data: parseEntryGifRow(data as Record<string, unknown>),
+    found: true,
+  };
+}
+
+export async function saveEntryGifCustomization(
+  profileId: string,
+  updates: Partial<EntryGifCustomization>,
+  session: SessionIdentity,
+): Promise<{data: EntryGifCustomization | null; error?: string}> {
+  if (!supabase) {
+    return {data: null, error: 'Supabase is not configured.'};
+  }
+
+  if (!profileId || profileId.startsWith('local-')) {
+    try {
+      return {data: sanitizeEntryGifCustomization(updates)};
+    } catch (err: unknown) {
+      return {
+        data: null,
+        error:
+          err instanceof Error ? err.message : 'Invalid Entry GIF settings.',
+      };
+    }
+  }
+
+  const firebaseUid = session.firebaseUid?.trim() || null;
+  const discordId = session.discordId?.trim() || null;
+  if (!firebaseUid && !discordId) {
+    return {
+      data: null,
+      error: 'Authentication required before saving Entry GIF settings.',
+    };
+  }
+
+  let safePayload: EntryGifCustomization;
+  try {
+    safePayload = sanitizeEntryGifCustomization(updates);
+  } catch (err: unknown) {
+    return {
+      data: null,
+      error:
+        err instanceof Error ? err.message : 'Invalid Entry GIF settings.',
+    };
+  }
+
+  // Verify the target profile belongs to the authenticated user session
+  const {data: targetRow, error: lookupError} = await supabase
+    .from('profiles')
+    .select('id, firebase_uid, discord_id')
+    .eq('id', profileId)
+    .maybeSingle();
+
+  if (lookupError || !targetRow) {
+    return {
+      data: null,
+      error: lookupError?.message || 'Target profile could not be verified.',
+    };
+  }
+
+  const ownsViaFirebase = Boolean(
+    firebaseUid && targetRow.firebase_uid === firebaseUid,
+  );
+  const ownsViaDiscord = Boolean(
+    discordId && targetRow.discord_id === discordId,
+  );
+
+  if (!ownsViaFirebase && !ownsViaDiscord) {
+    return {
+      data: null,
+      error: 'Unauthorized: profile ownership check failed.',
+    };
+  }
+
+  const upsertPayload = {
+    profile_id: profileId,
+    entry_gif_enabled: safePayload.entry_gif_enabled,
+    entry_gif_url: safePayload.entry_gif_url,
+    entry_gif_fade_ms: safePayload.entry_gif_fade_ms,
+    entry_gif_opacity: safePayload.entry_gif_opacity,
+  };
+
+  const {data, error} = await supabase
+    .from('user_customizations')
+    .upsert(upsertPayload, {onConflict: 'profile_id'})
+    .select(ENTRY_GIF_SELECT_COLUMNS)
+    .single();
+
+  if (error) {
+    if (isMissingSchemaObjectError(error)) {
+      return {
+        data: null,
+        error:
+          'Unable to save Entry GIF settings: ensure the `user_customizations` table has columns profile_id, entry_gif_enabled, entry_gif_url, entry_gif_fade_ms, and entry_gif_opacity.',
+      };
+    }
+    return {data: null, error: error.message};
+  }
+
+  return {
+    data: parseEntryGifRow(data as Record<string, unknown>),
+  };
+}
