@@ -1199,7 +1199,16 @@ function formatSupabaseEntryGifError(error: {
     .join(' — ');
 }
 
-function isMissingConflictOrKeyError(error: {
+function normalizeNonEmptyId(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const lower = trimmed.toLowerCase();
+  if (lower === 'null' || lower === 'undefined') return null;
+  return trimmed;
+}
+
+function isMissingUniqueConstraintError(error: {
   code?: string;
   message?: string;
   details?: string | null;
@@ -1207,10 +1216,7 @@ function isMissingConflictOrKeyError(error: {
   const code = error.code ?? '';
   const combined = `${error.message ?? ''} ${error.details ?? ''}`.toLowerCase();
   return (
-    code === '42P10' || // no unique/exclusion constraint matching ON CONFLICT
-    (code === '42703' && combined.includes('profile_id')) ||
-    (code === 'PGRST204' && combined.includes('profile_id')) ||
-    (code === '23502' && combined.includes('discord_id')) ||
+    code === '42P10' ||
     combined.includes('no unique or exclusion constraint') ||
     combined.includes('on conflict')
   );
@@ -1227,6 +1233,16 @@ function isProfileIdColumnMissingError(error: {
   );
 }
 
+function isDiscordIdNotNullError(error: {
+  code?: string;
+  message?: string;
+  details?: string | null;
+}): boolean {
+  const code = error.code ?? '';
+  const combined = `${error.message ?? ''} ${error.details ?? ''}`.toLowerCase();
+  return code === '23502' && combined.includes('discord_id');
+}
+
 export async function fetchEntryGifCustomization(
   profileId: string | null | undefined,
   discordId?: string | null,
@@ -1236,10 +1252,8 @@ export async function fetchEntryGifCustomization(
   schemaMissing?: boolean;
   error?: string;
 }> {
-  const cleanProfileId =
-    typeof profileId === 'string' && profileId.trim() ? profileId.trim() : null;
-  const cleanDiscordId =
-    typeof discordId === 'string' && discordId.trim() ? discordId.trim() : null;
+  const cleanProfileId = normalizeNonEmptyId(profileId);
+  const cleanDiscordId = normalizeNonEmptyId(discordId);
 
   if (!supabase || (!cleanProfileId && !cleanDiscordId)) {
     return {data: {...DEFAULT_ENTRY_GIF_CUSTOMIZATION}, found: false};
@@ -1253,14 +1267,15 @@ export async function fetchEntryGifCustomization(
       .from('user_customizations')
       .select(ENTRY_GIF_SELECT_COLUMNS)
       .eq('profile_id', cleanProfileId)
-      .maybeSingle();
+      .limit(1);
 
     if (!error) {
-      if (!data) {
+      const row = Array.isArray(data) ? data[0] : data;
+      if (!row) {
         return {data: {...DEFAULT_ENTRY_GIF_CUSTOMIZATION}, found: false};
       }
       return {
-        data: parseEntryGifRow(data as Record<string, unknown>),
+        data: parseEntryGifRow(row as Record<string, unknown>),
         found: true,
       };
     }
@@ -1272,14 +1287,15 @@ export async function fetchEntryGifCustomization(
         .from('user_customizations')
         .select(ENTRY_GIF_SELECT_COLUMNS)
         .eq('discord_id', cleanDiscordId)
-        .maybeSingle();
+        .limit(1);
 
       if (!retry.error) {
-        if (!retry.data) {
+        const retryRow = Array.isArray(retry.data) ? retry.data[0] : retry.data;
+        if (!retryRow) {
           return {data: {...DEFAULT_ENTRY_GIF_CUSTOMIZATION}, found: false};
         }
         return {
-          data: parseEntryGifRow(retry.data as Record<string, unknown>),
+          data: parseEntryGifRow(retryRow as Record<string, unknown>),
           found: true,
         };
       }
@@ -1305,7 +1321,7 @@ export async function fetchEntryGifCustomization(
       .from('user_customizations')
       .select(ENTRY_GIF_SELECT_COLUMNS)
       .eq('discord_id', cleanDiscordId)
-      .maybeSingle();
+      .limit(1);
 
     if (error) {
       logSupabaseEntryGifError('fetch by discord_id', error);
@@ -1317,11 +1333,12 @@ export async function fetchEntryGifCustomization(
       };
     }
 
-    if (!data) {
+    const row = Array.isArray(data) ? data[0] : data;
+    if (!row) {
       return {data: {...DEFAULT_ENTRY_GIF_CUSTOMIZATION}, found: false};
     }
     return {
-      data: parseEntryGifRow(data as Record<string, unknown>),
+      data: parseEntryGifRow(row as Record<string, unknown>),
       found: true,
     };
   }
@@ -1330,7 +1347,7 @@ export async function fetchEntryGifCustomization(
 }
 
 export async function saveEntryGifCustomization(
-  profileId: string,
+  profileId: string | null | undefined,
   updates: Partial<EntryGifCustomization>,
   session: SessionIdentity,
 ): Promise<{data: EntryGifCustomization | null; error?: string}> {
@@ -1338,11 +1355,14 @@ export async function saveEntryGifCustomization(
     return {data: null, error: 'Supabase is not configured.'};
   }
 
-  const cleanProfileId = typeof profileId === 'string' ? profileId.trim() : '';
+  const cleanProfileId = normalizeNonEmptyId(profileId);
   if (!cleanProfileId) {
+    console.error(
+      '[user_customizations] Refused Entry GIF upsert: profile_id is null, undefined, or empty.',
+    );
     return {
       data: null,
-      error: 'Cannot save Entry GIF settings: missing profile_id.',
+      error: 'Cannot save Entry GIF settings: missing valid profile_id.',
     };
   }
 
@@ -1358,8 +1378,8 @@ export async function saveEntryGifCustomization(
     }
   }
 
-  const firebaseUid = session.firebaseUid?.trim() || null;
-  const sessionDiscordId = session.discordId?.trim() || null;
+  const firebaseUid = normalizeNonEmptyId(session.firebaseUid);
+  const sessionDiscordId = normalizeNonEmptyId(session.discordId);
   if (!firebaseUid && !sessionDiscordId) {
     return {
       data: null,
@@ -1397,11 +1417,11 @@ export async function saveEntryGifCustomization(
     };
   }
 
-  const verifiedProfileId =
-    typeof targetRow.id === 'string' && targetRow.id.trim()
-      ? targetRow.id.trim()
-      : null;
+  const verifiedProfileId = normalizeNonEmptyId(targetRow.id);
   if (!verifiedProfileId) {
+    console.error(
+      '[user_customizations] Refused Entry GIF upsert: verified profile_id is empty.',
+    );
     return {
       data: null,
       error: 'Cannot save Entry GIF settings: verified profile_id is empty.',
@@ -1409,9 +1429,7 @@ export async function saveEntryGifCustomization(
   }
 
   const verifiedDiscordId =
-    typeof targetRow.discord_id === 'string' && targetRow.discord_id.trim()
-      ? targetRow.discord_id.trim()
-      : sessionDiscordId;
+    normalizeNonEmptyId(targetRow.discord_id) ?? sessionDiscordId;
 
   const ownsViaFirebase = Boolean(
     firebaseUid && targetRow.firebase_uid === firebaseUid,
@@ -1435,7 +1453,7 @@ export async function saveEntryGifCustomization(
     entry_gif_opacity: safePayload.entry_gif_opacity,
   };
 
-  // Primary upsert keyed by verified non-null profile_id
+  // Primary upsert keyed strictly by verified non-null profile_id
   const primaryPayload = {
     profile_id: verifiedProfileId,
     ...entryGifFields,
@@ -1453,107 +1471,138 @@ export async function saveEntryGifCustomization(
     };
   }
 
+  // Always log full Supabase error details rather than silently swallowing
   logSupabaseEntryGifError('upsert (onConflict: profile_id)', primaryRes.error);
 
-  if (isMissingConflictOrKeyError(primaryRes.error)) {
-    // Fallback 1: If the table is keyed by discord_id (or requires non-null discord_id)
-    if (verifiedDiscordId) {
-      const discordKeyPayload = {
-        discord_id: verifiedDiscordId,
-        ...entryGifFields,
-      };
-      const discordRes = await supabase
-        .from('user_customizations')
-        .upsert(discordKeyPayload, {onConflict: 'discord_id'})
-        .select(ENTRY_GIF_SELECT_COLUMNS)
-        .single();
+  // Fallback A: When 42P10 occurs (missing non-partial UNIQUE constraint on profile_id),
+  // explicitly log code & message and fall back to duplicate-safe select -> update/insert by profile_id
+  if (
+    isMissingUniqueConstraintError(primaryRes.error) &&
+    !isProfileIdColumnMissingError(primaryRes.error)
+  ) {
+    console.warn(
+      `[user_customizations] 42P10 fallback active (${primaryRes.error.code ?? 'unknown'}: ${primaryRes.error.message ?? 'no message'}). Ensure public.user_customizations(profile_id) has a non-partial UNIQUE constraint (not WHERE profile_id IS NOT NULL).`,
+    );
 
-      if (!discordRes.error) {
-        return {
-          data: parseEntryGifRow(discordRes.data as Record<string, unknown>),
-        };
-      }
+    const existing = await supabase
+      .from('user_customizations')
+      .select('profile_id')
+      .eq('profile_id', verifiedProfileId)
+      .limit(1);
 
-      logSupabaseEntryGifError(
-        'upsert (onConflict: discord_id)',
-        discordRes.error,
-      );
-
-      // If both profile_id AND discord_id exist (discord_id is NOT NULL and profile_id is unique/FK)
-      if (
-        (primaryRes.error.code === '23502' ||
-          discordRes.error.code === '23502') &&
-        !isProfileIdColumnMissingError(primaryRes.error)
-      ) {
-        const combinedRes = await supabase
+    if (!existing.error) {
+      const hasRow = Array.isArray(existing.data) && existing.data.length > 0;
+      if (hasRow) {
+        const updateRes = await supabase
           .from('user_customizations')
-          .upsert(
-            {
-              profile_id: verifiedProfileId,
-              discord_id: verifiedDiscordId,
-              ...entryGifFields,
-            },
-            {onConflict: 'discord_id'},
-          )
+          .update(entryGifFields)
+          .eq('profile_id', verifiedProfileId)
+          .select(ENTRY_GIF_SELECT_COLUMNS)
+          .limit(1);
+
+        if (!updateRes.error && updateRes.data?.[0]) {
+          return {
+            data: parseEntryGifRow(updateRes.data[0] as Record<string, unknown>),
+          };
+        }
+        if (updateRes.error) {
+          logSupabaseEntryGifError('fallback update by profile_id', updateRes.error);
+          return {
+            data: null,
+            error: formatSupabaseEntryGifError(updateRes.error),
+          };
+        }
+      } else {
+        const insertRes = await supabase
+          .from('user_customizations')
+          .insert(primaryPayload)
           .select(ENTRY_GIF_SELECT_COLUMNS)
           .single();
 
-        if (!combinedRes.error) {
+        if (!insertRes.error) {
           return {
-            data: parseEntryGifRow(combinedRes.data as Record<string, unknown>),
+            data: parseEntryGifRow(insertRes.data as Record<string, unknown>),
           };
         }
-        logSupabaseEntryGifError(
-          'upsert (profile_id + discord_id)',
-          combinedRes.error,
-        );
-      }
-    }
 
-    // Fallback 2: If profile_id exists without a UNIQUE constraint (42P10), perform select -> update/insert
-    if (!isProfileIdColumnMissingError(primaryRes.error)) {
-      const existing = await supabase
-        .from('user_customizations')
-        .select('profile_id')
-        .eq('profile_id', verifiedProfileId)
-        .maybeSingle();
+        logSupabaseEntryGifError('fallback insert by profile_id', insertRes.error);
 
-      if (!existing.error) {
-        const manualRes = existing.data
-          ? await supabase
-              .from('user_customizations')
-              .update(entryGifFields)
-              .eq('profile_id', verifiedProfileId)
-              .select(ENTRY_GIF_SELECT_COLUMNS)
-              .single()
-          : await supabase
-              .from('user_customizations')
-              .insert(primaryPayload)
-              .select(ENTRY_GIF_SELECT_COLUMNS)
-              .single();
+        // If discord_id is NOT NULL on insert and we have a verified discord_id, retry insert once with both keys
+        if (isDiscordIdNotNullError(insertRes.error) && verifiedDiscordId) {
+          const insertBothRes = await supabase
+            .from('user_customizations')
+            .insert({
+              profile_id: verifiedProfileId,
+              discord_id: verifiedDiscordId,
+              ...entryGifFields,
+            })
+            .select(ENTRY_GIF_SELECT_COLUMNS)
+            .single();
 
-        if (!manualRes.error) {
+          if (!insertBothRes.error) {
+            return {
+              data: parseEntryGifRow(
+                insertBothRes.data as Record<string, unknown>,
+              ),
+            };
+          }
+          logSupabaseEntryGifError(
+            'fallback insert (profile_id + discord_id)',
+            insertBothRes.error,
+          );
           return {
-            data: parseEntryGifRow(manualRes.data as Record<string, unknown>),
+            data: null,
+            error: formatSupabaseEntryGifError(insertBothRes.error),
           };
         }
-        logSupabaseEntryGifError(
-          existing.data ? 'update by profile_id' : 'insert by profile_id',
-          manualRes.error,
-        );
+
         return {
           data: null,
-          error: formatSupabaseEntryGifError(manualRes.error),
+          error: formatSupabaseEntryGifError(insertRes.error),
         };
       }
-      logSupabaseEntryGifError('select existing by profile_id', existing.error);
+    } else {
+      logSupabaseEntryGifError('fallback select by profile_id', existing.error);
     }
+  }
+
+  // Fallback B: If profile_id column is missing or discord_id is NOT NULL, try discord_id upsert
+  if (
+    verifiedDiscordId &&
+    (isProfileIdColumnMissingError(primaryRes.error) ||
+      isDiscordIdNotNullError(primaryRes.error))
+  ) {
+    const discordPayload = isProfileIdColumnMissingError(primaryRes.error)
+      ? {discord_id: verifiedDiscordId, ...entryGifFields}
+      : {
+          profile_id: verifiedProfileId,
+          discord_id: verifiedDiscordId,
+          ...entryGifFields,
+        };
+
+    const discordRes = await supabase
+      .from('user_customizations')
+      .upsert(discordPayload, {onConflict: 'discord_id'})
+      .select(ENTRY_GIF_SELECT_COLUMNS)
+      .single();
+
+    if (!discordRes.error) {
+      return {
+        data: parseEntryGifRow(discordRes.data as Record<string, unknown>),
+      };
+    }
+
+    logSupabaseEntryGifError(
+      'upsert (onConflict: discord_id)',
+      discordRes.error,
+    );
   }
 
   return {
     data: null,
-    error: isMissingSchemaObjectError(primaryRes.error)
-      ? `Unable to save Entry GIF settings (${formatSupabaseEntryGifError(primaryRes.error)}). Ensure \`user_customizations\` has columns entry_gif_enabled, entry_gif_url, entry_gif_fade_ms, entry_gif_opacity and a unique profile_id or discord_id key.`
+    error: isMissingSchemaObjectError(primaryRes.error) ||
+      isMissingUniqueConstraintError(primaryRes.error)
+      ? `Unable to save Entry GIF settings (${formatSupabaseEntryGifError(primaryRes.error)}). Ensure public.user_customizations(profile_id) has a non-partial UNIQUE constraint and columns entry_gif_enabled, entry_gif_url, entry_gif_fade_ms, entry_gif_opacity.`
       : formatSupabaseEntryGifError(primaryRes.error),
   };
 }
