@@ -1,9 +1,26 @@
 import {RefObject, useEffect, useRef} from 'react';
+import {
+  clampSnowBurstCount,
+  clampSnowFlakeSize,
+  clampSnowTrailLength,
+  SNOW_BURST_COUNT_DEFAULT,
+  SNOW_FLAKE_SIZE_DEFAULT,
+  SNOW_TRAIL_LENGTH_DEFAULT,
+} from '../lib/supabase';
 
 interface SnowCursorCanvasProps {
   enabled: boolean;
+  trailLength?: number;
+  flakeSize?: number;
+  burstCount?: number;
   isPreview?: boolean;
   containerRef?: RefObject<HTMLDivElement | null>;
+}
+
+interface TrailPoint {
+  x: number;
+  y: number;
+  time: number;
 }
 
 interface CursorSnowflake {
@@ -33,30 +50,39 @@ interface FrostRing {
   maxRadius: number;
 }
 
+function sliceTrailPointByArcLength(
+  trail: TrailPoint[],
+  maxLength: number,
+  targetFrac: number,
+): {x: number; y: number} | null {
+  if (trail.length < 2) return null;
+  const targetDist = Math.max(0, maxLength * targetFrac);
+  let accumulated = 0;
+
+  for (let i = trail.length - 2; i >= 0; i--) {
+    const curr = trail[i];
+    const next = trail[i + 1];
+    const segLen = Math.hypot(next.x - curr.x, next.y - curr.y);
+    if (segLen < 0.5) continue;
+
+    if (accumulated + segLen >= targetDist) {
+      const remaining = targetDist - accumulated;
+      const ratio = remaining / segLen;
+      return {
+        x: next.x + (curr.x - next.x) * ratio,
+        y: next.y + (curr.y - next.y) * ratio,
+      };
+    }
+    accumulated += segLen;
+  }
+
+  return trail[0] ? {x: trail[0].x, y: trail[0].y} : null;
+}
+
 function createSnowCursorSprites(): HTMLCanvasElement[] {
   const sprites: HTMLCanvasElement[] = [];
 
   // Sprite 0: Soft glowing white powder flake
-  {
-    const c = document.createElement('canvas');
-    c.width = 28;
-    c.height = 28;
-    const g = c.getContext('2d');
-    if (g) {
-      const grad = g.createRadialGradient(14, 14, 0, 14, 14, 14);
-      grad.addColorStop(0, 'rgba(255, 255, 255, 0.98)');
-      grad.addColorStop(0.42, 'rgba(224, 242, 254, 0.78)');
-      grad.addColorStop(0.75, 'rgba(186, 230, 253, 0.24)');
-      grad.addColorStop(1, 'rgba(186, 230, 253, 0)');
-      g.fillStyle = grad;
-      g.beginPath();
-      g.arc(14, 14, 14, 0, Math.PI * 2);
-      g.fill();
-    }
-    sprites.push(c);
-  }
-
-  // Sprite 1: Crisp icy-blue glowing flake
   {
     const c = document.createElement('canvas');
     c.width = 32;
@@ -64,10 +90,10 @@ function createSnowCursorSprites(): HTMLCanvasElement[] {
     const g = c.getContext('2d');
     if (g) {
       const grad = g.createRadialGradient(16, 16, 0, 16, 16, 16);
-      grad.addColorStop(0, 'rgba(255, 255, 255, 1)');
-      grad.addColorStop(0.32, 'rgba(186, 230, 253, 0.88)');
-      grad.addColorStop(0.68, 'rgba(125, 211, 252, 0.28)');
-      grad.addColorStop(1, 'rgba(125, 211, 252, 0)');
+      grad.addColorStop(0, 'rgba(255, 255, 255, 0.98)');
+      grad.addColorStop(0.42, 'rgba(224, 242, 254, 0.78)');
+      grad.addColorStop(0.75, 'rgba(186, 230, 253, 0.24)');
+      grad.addColorStop(1, 'rgba(186, 230, 253, 0)');
       g.fillStyle = grad;
       g.beginPath();
       g.arc(16, 16, 16, 0, Math.PI * 2);
@@ -76,36 +102,56 @@ function createSnowCursorSprites(): HTMLCanvasElement[] {
     sprites.push(c);
   }
 
-  // Sprite 2: Crisp 6-point winter crystal with subtle icy halo
+  // Sprite 1: Crisp icy-blue glowing flake
   {
     const c = document.createElement('canvas');
     c.width = 36;
     c.height = 36;
     const g = c.getContext('2d');
     if (g) {
-      g.translate(18, 18);
-      const glow = g.createRadialGradient(0, 0, 0, 0, 0, 16);
+      const grad = g.createRadialGradient(18, 18, 0, 18, 18, 18);
+      grad.addColorStop(0, 'rgba(255, 255, 255, 1)');
+      grad.addColorStop(0.32, 'rgba(186, 230, 253, 0.88)');
+      grad.addColorStop(0.68, 'rgba(125, 211, 252, 0.28)');
+      grad.addColorStop(1, 'rgba(125, 211, 252, 0)');
+      g.fillStyle = grad;
+      g.beginPath();
+      g.arc(18, 18, 18, 0, Math.PI * 2);
+      g.fill();
+    }
+    sprites.push(c);
+  }
+
+  // Sprite 2: Crisp 6-point winter crystal with subtle icy halo
+  {
+    const c = document.createElement('canvas');
+    c.width = 40;
+    c.height = 40;
+    const g = c.getContext('2d');
+    if (g) {
+      g.translate(20, 20);
+      const glow = g.createRadialGradient(0, 0, 0, 0, 0, 18);
       glow.addColorStop(0, 'rgba(255, 255, 255, 0.6)');
       glow.addColorStop(0.55, 'rgba(186, 230, 253, 0.2)');
       glow.addColorStop(1, 'rgba(186, 230, 253, 0)');
       g.fillStyle = glow;
       g.beginPath();
-      g.arc(0, 0, 16, 0, Math.PI * 2);
+      g.arc(0, 0, 18, 0, Math.PI * 2);
       g.fill();
 
       g.strokeStyle = 'rgba(240, 249, 255, 0.96)';
-      g.lineWidth = 1.45;
+      g.lineWidth = 1.55;
       g.lineCap = 'round';
       for (let i = 0; i < 6; i++) {
         g.save();
         g.rotate((i * Math.PI) / 3);
         g.beginPath();
         g.moveTo(0, 0);
-        g.lineTo(0, -11.5);
-        g.moveTo(0, -5.5);
-        g.lineTo(-2.8, -8.3);
-        g.moveTo(0, -5.5);
-        g.lineTo(2.8, -8.3);
+        g.lineTo(0, -13);
+        g.moveTo(0, -6.2);
+        g.lineTo(-3.2, -9.2);
+        g.moveTo(0, -6.2);
+        g.lineTo(3.2, -9.2);
         g.stroke();
         g.restore();
       }
@@ -118,10 +164,28 @@ function createSnowCursorSprites(): HTMLCanvasElement[] {
 
 export function SnowCursorCanvas({
   enabled,
+  trailLength = SNOW_TRAIL_LENGTH_DEFAULT,
+  flakeSize = SNOW_FLAKE_SIZE_DEFAULT,
+  burstCount = SNOW_BURST_COUNT_DEFAULT,
   isPreview = false,
   containerRef,
 }: SnowCursorCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const trailLengthRef = useRef(clampSnowTrailLength(trailLength));
+  const flakeSizeRef = useRef(clampSnowFlakeSize(flakeSize));
+  const burstCountRef = useRef(clampSnowBurstCount(burstCount));
+
+  useEffect(() => {
+    trailLengthRef.current = clampSnowTrailLength(trailLength);
+  }, [trailLength]);
+
+  useEffect(() => {
+    flakeSizeRef.current = clampSnowFlakeSize(flakeSize);
+  }, [flakeSize]);
+
+  useEffect(() => {
+    burstCountRef.current = clampSnowBurstCount(burstCount);
+  }, [burstCount]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -131,7 +195,7 @@ export function SnowCursorCanvas({
     if (!ctx) return;
 
     const sprites = createSnowCursorSprites();
-    const maxFlakes = isPreview ? 75 : 130;
+    const maxFlakes = isPreview ? 95 : 170;
     const maxFrostRings = isPreview ? 4 : 6;
 
     let width = 0;
@@ -144,6 +208,7 @@ export function SnowCursorCanvas({
     let lastPointerX = -9999;
     let lastPointerY = -9999;
 
+    const trail: TrailPoint[] = [];
     const flakes: CursorSnowflake[] = [];
     const frostRings: FrostRing[] = [];
 
@@ -205,6 +270,15 @@ export function SnowCursorCanvas({
 
       const dt = Math.min(0.05, Math.max(0.001, (now - lastFrameTime) / 1000));
       lastFrameTime = now;
+
+      // Prune stale trail points based on configured trail length
+      const maxTrailAgeMs = Math.max(
+        180,
+        Math.round(trailLengthRef.current * 2.2),
+      );
+      while (trail.length > 0 && now - trail[0].time > maxTrailAgeMs) {
+        trail.shift();
+      }
 
       ctx.clearRect(0, 0, width, height);
 
@@ -328,27 +402,52 @@ export function SnowCursorCanvas({
     };
 
     const spawnTrailFlakes = (x: number, y: number, now: number) => {
-      const count = Math.random() < 0.45 ? 2 : 1;
-      for (let i = 0; i < count; i++) {
+      const currentTrailLen = trailLengthRef.current;
+      const baseSize = flakeSizeRef.current;
+      // Scale trail flake lifetime smoothly from tight (40px) to long (300px)
+      const trailFactor = currentTrailLen / SNOW_TRAIL_LENGTH_DEFAULT;
+      const lifeMin = Math.round(320 + trailFactor * 360);
+      const lifeSpan = Math.round(180 + trailFactor * 320);
+
+      const spawnCount = currentTrailLen >= 180 ? 2 : Math.random() < 0.55 ? 2 : 1;
+      for (let i = 0; i < spawnCount; i++) {
         const roll = Math.random();
         const spriteIndex: 0 | 1 | 2 =
           roll < 0.52 ? 0 : roll < 0.86 ? 1 : 2;
+
+        // Place first flake near cursor head; optionally place trailing flake along path up to snow_trail_length
+        let spawnX = x;
+        let spawnY = y;
+        if (i > 0 && trail.length >= 2) {
+          const along = sliceTrailPointByArcLength(
+            trail,
+            currentTrailLen,
+            0.25 + Math.random() * 0.55,
+          );
+          if (along) {
+            spawnX = along.x;
+            spawnY = along.y;
+          }
+        }
+
+        const sizeScale =
+          spriteIndex === 2
+            ? baseSize * (2.3 + Math.random() * 0.75)
+            : baseSize * (1.85 + Math.random() * 0.85);
+
         pushFlake({
-          x: x + (Math.random() - 0.5) * 10,
-          y: y + (Math.random() - 0.5) * 8,
+          x: spawnX + (Math.random() - 0.5) * Math.max(8, baseSize * 1.6),
+          y: spawnY + (Math.random() - 0.5) * Math.max(6, baseSize * 1.2),
           vx: (Math.random() - 0.5) * 20,
           vy: 24 + Math.random() * 38,
-          size:
-            spriteIndex === 2
-              ? 12 + Math.random() * 7
-              : 8 + Math.random() * 9,
+          size: sizeScale,
           swayAmp: 10 + Math.random() * 14,
           swayFreq: 2.4 + Math.random() * 2.2,
           phase: Math.random() * Math.PI * 2,
           rotation: Math.random() * Math.PI * 2,
           rotSpeed: (Math.random() - 0.5) * 2.2,
           createdAt: now,
-          lifeMs: 650 + Math.random() * 500,
+          lifeMs: lifeMin + Math.random() * lifeSpan,
           maxAlpha: 0.72 + Math.random() * 0.24,
           gravity: 22,
           drag: 0.85,
@@ -358,6 +457,9 @@ export function SnowCursorCanvas({
     };
 
     const spawnSnowBurst = (x: number, y: number, now: number) => {
+      const baseSize = flakeSizeRef.current;
+      const count = burstCountRef.current;
+
       if (frostRings.length >= maxFrostRings) {
         frostRings.shift();
       }
@@ -366,27 +468,30 @@ export function SnowCursorCanvas({
         y,
         createdAt: now,
         lifeMs: 430,
-        maxRadius: isPreview ? 54 : 84,
+        maxRadius: isPreview
+          ? Math.max(46, Math.min(72, 42 + baseSize * 2))
+          : Math.max(68, Math.min(110, 64 + baseSize * 3)),
       });
 
-      const burstCount = isPreview ? 14 : 20;
-      for (let i = 0; i < burstCount; i++) {
+      for (let i = 0; i < count; i++) {
         const angle =
-          (i / burstCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
+          (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
         const speed = (isPreview ? 70 : 95) + Math.random() * 135;
         const roll = Math.random();
         const spriteIndex: 0 | 1 | 2 =
           roll < 0.38 ? 2 : roll < 0.72 ? 1 : 0;
+
+        const sizeScale =
+          spriteIndex === 2
+            ? baseSize * (2.45 + Math.random() * 0.85)
+            : baseSize * (1.95 + Math.random() * 0.9);
 
         pushFlake({
           x,
           y,
           vx: Math.cos(angle) * speed,
           vy: Math.sin(angle) * speed - 18,
-          size:
-            spriteIndex === 2
-              ? 13 + Math.random() * 8
-              : 9 + Math.random() * 9,
+          size: sizeScale,
           swayAmp: 8 + Math.random() * 14,
           swayFreq: 2.6 + Math.random() * 2.2,
           phase: Math.random() * Math.PI * 2,
@@ -408,7 +513,12 @@ export function SnowCursorCanvas({
       const dist = Math.hypot(pos.x - lastPointerX, pos.y - lastPointerY);
       const minDist = e.pointerType === 'touch' ? 12 : 6;
 
-      if (dist < minDist && now - lastSpawnAt < 28) {
+      if (e.pointerType !== 'touch' && dist >= 2.5) {
+        trail.push({x: pos.x, y: pos.y, time: now});
+        if (trail.length > 48) trail.shift();
+      }
+
+      if (dist < minDist && now - lastSpawnAt < 26) {
         return;
       }
 
@@ -426,6 +536,10 @@ export function SnowCursorCanvas({
       lastPointerY = pos.y;
       spawnSnowBurst(pos.x, pos.y, now);
       ensureLoopRunning();
+    };
+
+    const handlePointerLeave = () => {
+      trail.length = 0;
     };
 
     const handleVisibilityChange = () => {
@@ -452,6 +566,14 @@ export function SnowCursorCanvas({
       handlePointerDown as EventListener,
       {passive: true},
     );
+    if (previewEl) {
+      previewEl.addEventListener('pointerleave', handlePointerLeave);
+    } else {
+      document.documentElement.addEventListener(
+        'mouseleave',
+        handlePointerLeave,
+      );
+    }
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
@@ -472,6 +594,14 @@ export function SnowCursorCanvas({
         'pointerdown',
         handlePointerDown as EventListener,
       );
+      if (previewEl) {
+        previewEl.removeEventListener('pointerleave', handlePointerLeave);
+      } else {
+        document.documentElement.removeEventListener(
+          'mouseleave',
+          handlePointerLeave,
+        );
+      }
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       ctx.clearRect(0, 0, width, height);
     };

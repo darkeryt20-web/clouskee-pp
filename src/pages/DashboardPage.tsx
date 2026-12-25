@@ -50,6 +50,9 @@ import {
   clampEntryGifFadeInMs,
   clampEntryGifFadeMs,
   clampEntryGifOpacity,
+  clampSnowBurstCount,
+  clampSnowFlakeSize,
+  clampSnowTrailLength,
   CursorEffectType,
   CustomCursorStyle,
   DEFAULT_CURSOR_EFFECT,
@@ -82,6 +85,15 @@ import {
   ProfileRecord,
   sanitizeCursorEffect,
   saveEntryGifCustomization,
+  SNOW_BURST_COUNT_DEFAULT,
+  SNOW_BURST_COUNT_MAX,
+  SNOW_BURST_COUNT_MIN,
+  SNOW_FLAKE_SIZE_DEFAULT,
+  SNOW_FLAKE_SIZE_MAX,
+  SNOW_FLAKE_SIZE_MIN,
+  SNOW_TRAIL_LENGTH_DEFAULT,
+  SNOW_TRAIL_LENGTH_MAX,
+  SNOW_TRAIL_LENGTH_MIN,
   SocialPresetKey,
   verifyAdminAccessInSupabase,
 } from '../lib/supabase';
@@ -266,6 +278,13 @@ export function DashboardPage() {
   );
   const [lightningCursorColor, setLightningCursorColor] = useState('#f43f5e');
   const [lightningTrailLength, setLightningTrailLength] = useState(120);
+  const [snowTrailLength, setSnowTrailLength] = useState(
+    SNOW_TRAIL_LENGTH_DEFAULT,
+  );
+  const [snowFlakeSize, setSnowFlakeSize] = useState(SNOW_FLAKE_SIZE_DEFAULT);
+  const [snowBurstCount, setSnowBurstCount] = useState(
+    SNOW_BURST_COUNT_DEFAULT,
+  );
 
   // Audio state
   const [musicCardEnabled, setMusicCardEnabled] = useState(true);
@@ -326,6 +345,9 @@ export function DashboardPage() {
     entry_gif_chroma_tolerance: number;
     entry_music_start_with_splash: boolean;
     cursor_effect: CursorEffectType;
+    snow_trail_length: number;
+    snow_flake_size: number;
+    snow_burst_count: number;
   }>({
     entry_gif_enabled: false,
     entry_gif_url: '',
@@ -337,6 +359,9 @@ export function DashboardPage() {
     entry_gif_chroma_tolerance: ENTRY_GIF_CHROMA_TOLERANCE_DEFAULT,
     entry_music_start_with_splash: false,
     cursor_effect: DEFAULT_CURSOR_EFFECT,
+    snow_trail_length: SNOW_TRAIL_LENGTH_DEFAULT,
+    snow_flake_size: SNOW_FLAKE_SIZE_DEFAULT,
+    snow_burst_count: SNOW_BURST_COUNT_DEFAULT,
   });
 
   useEffect(() => {
@@ -468,6 +493,9 @@ export function DashboardPage() {
       setEntryGifChromaTolerance(ENTRY_GIF_CHROMA_TOLERANCE_DEFAULT);
       setEntryMusicStartWithSplash(false);
       setCursorEffect(DEFAULT_CURSOR_EFFECT);
+      setSnowTrailLength(SNOW_TRAIL_LENGTH_DEFAULT);
+      setSnowFlakeSize(SNOW_FLAKE_SIZE_DEFAULT);
+      setSnowBurstCount(SNOW_BURST_COUNT_DEFAULT);
       lastSavedEntryGifRef.current = {
         entry_gif_enabled: false,
         entry_gif_url: '',
@@ -479,6 +507,9 @@ export function DashboardPage() {
         entry_gif_chroma_tolerance: ENTRY_GIF_CHROMA_TOLERANCE_DEFAULT,
         entry_music_start_with_splash: false,
         cursor_effect: DEFAULT_CURSOR_EFFECT,
+        snow_trail_length: SNOW_TRAIL_LENGTH_DEFAULT,
+        snow_flake_size: SNOW_FLAKE_SIZE_DEFAULT,
+        snow_burst_count: SNOW_BURST_COUNT_DEFAULT,
       };
       return;
     }
@@ -507,6 +538,13 @@ export function DashboardPage() {
         const nextStartMusicWithSplash =
           res.data.entry_music_start_with_splash === true;
         const nextCursorEffect = sanitizeCursorEffect(res.data.cursor_effect);
+        const nextSnowTrailLength = clampSnowTrailLength(
+          res.data.snow_trail_length,
+        );
+        const nextSnowFlakeSize = clampSnowFlakeSize(res.data.snow_flake_size);
+        const nextSnowBurstCount = clampSnowBurstCount(
+          res.data.snow_burst_count,
+        );
 
         setEntryGifEnabled(nextEnabled);
         setEntryGifUrl(nextUrl);
@@ -518,6 +556,9 @@ export function DashboardPage() {
         setEntryGifChromaTolerance(nextChromaTolerance);
         setEntryMusicStartWithSplash(nextStartMusicWithSplash);
         setCursorEffect(nextCursorEffect);
+        setSnowTrailLength(nextSnowTrailLength);
+        setSnowFlakeSize(nextSnowFlakeSize);
+        setSnowBurstCount(nextSnowBurstCount);
         lastSavedEntryGifRef.current = {
           entry_gif_enabled: nextEnabled,
           entry_gif_url: nextUrl,
@@ -529,6 +570,9 @@ export function DashboardPage() {
           entry_gif_chroma_tolerance: nextChromaTolerance,
           entry_music_start_with_splash: nextStartMusicWithSplash,
           cursor_effect: nextCursorEffect,
+          snow_trail_length: nextSnowTrailLength,
+          snow_flake_size: nextSnowFlakeSize,
+          snow_burst_count: nextSnowBurstCount,
         };
       },
     );
@@ -644,6 +688,9 @@ export function DashboardPage() {
       custom_cursor_style: customCursorStyle,
       custom_cursor_url: customCursorUrl.trim() || null,
       cursor_effect: activePreviewCursorEffect,
+      snow_trail_length: clampSnowTrailLength(snowTrailLength),
+      snow_flake_size: clampSnowFlakeSize(snowFlakeSize),
+      snow_burst_count: clampSnowBurstCount(snowBurstCount),
       lightning_cursor_enabled: activePreviewCursorEffect === 'lightning',
       lightning_cursor_color: lightningCursorColor,
       lightning_trail_length: lightningTrailLength,
@@ -708,6 +755,9 @@ export function DashboardPage() {
     customCursorStyle,
     customCursorUrl,
     cursorEffect,
+    snowTrailLength,
+    snowFlakeSize,
+    snowBurstCount,
     lightningCursorColor,
     lightningTrailLength,
     avatarUrl,
@@ -911,6 +961,9 @@ export function DashboardPage() {
       const effectiveCursorEffect: CursorEffectType = canUsePremiereCursor
         ? sanitizeCursorEffect(cursorEffect)
         : 'none';
+      const nextSnowTrailLength = clampSnowTrailLength(snowTrailLength);
+      const nextSnowFlakeSize = clampSnowFlakeSize(snowFlakeSize);
+      const nextSnowBurstCount = clampSnowBurstCount(snowBurstCount);
       const res = await saveEntryGifCustomization(
         activeProfile.id,
         {
@@ -924,6 +977,9 @@ export function DashboardPage() {
           entry_gif_chroma_tolerance: nextChromaTolerance,
           entry_music_start_with_splash: entryMusicStartWithSplash,
           cursor_effect: effectiveCursorEffect,
+          snow_trail_length: nextSnowTrailLength,
+          snow_flake_size: nextSnowFlakeSize,
+          snow_burst_count: nextSnowBurstCount,
         },
         getSessionIdentity(),
       );
@@ -941,6 +997,9 @@ export function DashboardPage() {
         entry_gif_chroma_tolerance: nextChromaTolerance,
         entry_music_start_with_splash: entryMusicStartWithSplash,
         cursor_effect: effectiveCursorEffect,
+        snow_trail_length: nextSnowTrailLength,
+        snow_flake_size: nextSnowFlakeSize,
+        snow_burst_count: nextSnowBurstCount,
       };
     }
   };
@@ -1122,6 +1181,9 @@ export function DashboardPage() {
         const effectiveCursorEffect: CursorEffectType = canUsePremiereCursor
           ? sanitizeCursorEffect(cursorEffect)
           : 'none';
+        const nextSnowTrailLength = clampSnowTrailLength(snowTrailLength);
+        const nextSnowFlakeSize = clampSnowFlakeSize(snowFlakeSize);
+        const nextSnowBurstCount = clampSnowBurstCount(snowBurstCount);
         const res = await saveEntryGifCustomization(
           activeProfile.id,
           {
@@ -1135,6 +1197,9 @@ export function DashboardPage() {
             entry_gif_chroma_tolerance: nextChromaTolerance,
             entry_music_start_with_splash: entryMusicStartWithSplash,
             cursor_effect: effectiveCursorEffect,
+            snow_trail_length: nextSnowTrailLength,
+            snow_flake_size: nextSnowFlakeSize,
+            snow_burst_count: nextSnowBurstCount,
           },
           getSessionIdentity(),
         );
@@ -1152,6 +1217,9 @@ export function DashboardPage() {
           entry_gif_chroma_tolerance: nextChromaTolerance,
           entry_music_start_with_splash: entryMusicStartWithSplash,
           cursor_effect: effectiveCursorEffect,
+          snow_trail_length: nextSnowTrailLength,
+          snow_flake_size: nextSnowFlakeSize,
+          snow_burst_count: nextSnowBurstCount,
         };
       }
       setSaveMessage(
@@ -1419,6 +1487,9 @@ export function DashboardPage() {
     const nextEntryGifChromaTolerance = clampEntryGifChromaTolerance(
       entryGifChromaTolerance,
     );
+    const nextSnowTrailLength = clampSnowTrailLength(snowTrailLength);
+    const nextSnowFlakeSize = clampSnowFlakeSize(snowFlakeSize);
+    const nextSnowBurstCount = clampSnowBurstCount(snowBurstCount);
     const entryGifChanged =
       entryGifEnabled !== lastSavedEntryGifRef.current.entry_gif_enabled ||
       (safeEntryGifUrl ?? '') !== lastSavedEntryGifRef.current.entry_gif_url ||
@@ -1434,7 +1505,10 @@ export function DashboardPage() {
         lastSavedEntryGifRef.current.entry_gif_chroma_tolerance ||
       entryMusicStartWithSplash !==
         lastSavedEntryGifRef.current.entry_music_start_with_splash ||
-      nextCursorEffect !== lastSavedEntryGifRef.current.cursor_effect;
+      nextCursorEffect !== lastSavedEntryGifRef.current.cursor_effect ||
+      nextSnowTrailLength !== lastSavedEntryGifRef.current.snow_trail_length ||
+      nextSnowFlakeSize !== lastSavedEntryGifRef.current.snow_flake_size ||
+      nextSnowBurstCount !== lastSavedEntryGifRef.current.snow_burst_count;
 
     setSaving(true);
     try {
@@ -1509,6 +1583,9 @@ export function DashboardPage() {
             entry_gif_chroma_tolerance: nextEntryGifChromaTolerance,
             entry_music_start_with_splash: entryMusicStartWithSplash,
             cursor_effect: nextCursorEffect,
+            snow_trail_length: nextSnowTrailLength,
+            snow_flake_size: nextSnowFlakeSize,
+            snow_burst_count: nextSnowBurstCount,
           },
           getSessionIdentity(),
         );
@@ -1526,6 +1603,9 @@ export function DashboardPage() {
           entry_gif_chroma_tolerance: nextEntryGifChromaTolerance,
           entry_music_start_with_splash: entryMusicStartWithSplash,
           cursor_effect: nextCursorEffect,
+          snow_trail_length: nextSnowTrailLength,
+          snow_flake_size: nextSnowFlakeSize,
+          snow_burst_count: nextSnowBurstCount,
         };
       }
 
@@ -3271,11 +3351,108 @@ export function DashboardPage() {
                     )}
 
                     {canUsePremiereCursor && cursorEffect === 'snow' && (
-                      <div className="rounded-xl bg-sky-950/30 border border-sky-400/30 px-3.5 py-2.5 flex items-center gap-2.5 text-[11px] text-sky-100">
-                        <Snowflake className="w-4 h-4 text-sky-300 shrink-0" />
-                        <span>
-                          Snow Cursor enabled — soft glowing snowflakes follow your cursor and scatter into an icy frost ring on click.
-                        </span>
+                      <div className="space-y-3 pt-3 border-t border-purple-500/15">
+                        {/* Snow Trail Length Slider (40 - 300) */}
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between text-xs">
+                            <label
+                              htmlFor="dash-snow-trail-length"
+                              className="font-medium text-slate-300"
+                            >
+                              Snow Trail Length
+                            </label>
+                            <span className="font-mono text-sky-300 tabular-nums">
+                              {snowTrailLength}px
+                            </span>
+                          </div>
+                          <input
+                            id="dash-snow-trail-length"
+                            type="range"
+                            min={SNOW_TRAIL_LENGTH_MIN}
+                            max={SNOW_TRAIL_LENGTH_MAX}
+                            step={5}
+                            value={snowTrailLength}
+                            onChange={(e) =>
+                              setSnowTrailLength(
+                                clampSnowTrailLength(Number(e.target.value)),
+                              )
+                            }
+                            className="w-full accent-sky-400 cursor-pointer"
+                          />
+                          <div className="flex justify-between text-[10px] font-mono text-slate-500">
+                            <span>40px (Tight)</span>
+                            <span>120px (Default)</span>
+                            <span>300px (Long)</span>
+                          </div>
+                        </div>
+
+                        {/* Snowflake Size Slider (2 - 14) */}
+                        <div className="pt-2 border-t border-purple-500/15 space-y-2">
+                          <div className="flex items-center justify-between text-xs">
+                            <label
+                              htmlFor="dash-snow-flake-size"
+                              className="font-medium text-slate-300"
+                            >
+                              Snowflake Size
+                            </label>
+                            <span className="font-mono text-sky-300 tabular-nums">
+                              {snowFlakeSize}px
+                            </span>
+                          </div>
+                          <input
+                            id="dash-snow-flake-size"
+                            type="range"
+                            min={SNOW_FLAKE_SIZE_MIN}
+                            max={SNOW_FLAKE_SIZE_MAX}
+                            step={1}
+                            value={snowFlakeSize}
+                            onChange={(e) =>
+                              setSnowFlakeSize(
+                                clampSnowFlakeSize(Number(e.target.value)),
+                              )
+                            }
+                            className="w-full accent-sky-400 cursor-pointer"
+                          />
+                          <div className="flex justify-between text-[10px] font-mono text-slate-500">
+                            <span>2px (Fine)</span>
+                            <span>6px (Default)</span>
+                            <span>14px (Large)</span>
+                          </div>
+                        </div>
+
+                        {/* Click Burst Amount Slider (6 - 40) */}
+                        <div className="pt-2 border-t border-purple-500/15 space-y-2">
+                          <div className="flex items-center justify-between text-xs">
+                            <label
+                              htmlFor="dash-snow-burst-count"
+                              className="font-medium text-slate-300"
+                            >
+                              Click Burst Amount
+                            </label>
+                            <span className="font-mono text-sky-300 tabular-nums">
+                              {snowBurstCount}
+                            </span>
+                          </div>
+                          <input
+                            id="dash-snow-burst-count"
+                            type="range"
+                            min={SNOW_BURST_COUNT_MIN}
+                            max={SNOW_BURST_COUNT_MAX}
+                            step={1}
+                            value={snowBurstCount}
+                            onChange={(e) =>
+                              setSnowBurstCount(
+                                clampSnowBurstCount(Number(e.target.value)),
+                              )
+                            }
+                            className="w-full accent-sky-400 cursor-pointer"
+                          />
+                          <div className="flex justify-between text-[10px] font-mono text-slate-500">
+                            <span>6 (Light)</span>
+                            <span>18 (Default)</span>
+                            <span>40 (Heavy)</span>
+                          </div>
+                        </div>
                       </div>
                     )}
 

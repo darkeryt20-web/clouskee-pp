@@ -146,6 +146,16 @@ export type CursorEffectType = 'none' | 'lightning' | 'snow';
 
 export const DEFAULT_CURSOR_EFFECT: CursorEffectType = 'none';
 
+export const SNOW_TRAIL_LENGTH_MIN = 40;
+export const SNOW_TRAIL_LENGTH_MAX = 300;
+export const SNOW_TRAIL_LENGTH_DEFAULT = 120;
+export const SNOW_FLAKE_SIZE_MIN = 2;
+export const SNOW_FLAKE_SIZE_MAX = 14;
+export const SNOW_FLAKE_SIZE_DEFAULT = 6;
+export const SNOW_BURST_COUNT_MIN = 6;
+export const SNOW_BURST_COUNT_MAX = 40;
+export const SNOW_BURST_COUNT_DEFAULT = 18;
+
 export function sanitizeCursorEffect(value: unknown): CursorEffectType {
   if (value === 'lightning' || value === 'snow') {
     return value;
@@ -164,6 +174,9 @@ export interface EntryGifCustomization {
   entry_gif_chroma_tolerance: number;
   entry_music_start_with_splash: boolean;
   cursor_effect: CursorEffectType;
+  snow_trail_length: number;
+  snow_flake_size: number;
+  snow_burst_count: number;
 }
 
 export const DEFAULT_ENTRY_GIF_CUSTOMIZATION: EntryGifCustomization = {
@@ -177,6 +190,9 @@ export const DEFAULT_ENTRY_GIF_CUSTOMIZATION: EntryGifCustomization = {
   entry_gif_chroma_tolerance: ENTRY_GIF_CHROMA_TOLERANCE_DEFAULT,
   entry_music_start_with_splash: false,
   cursor_effect: DEFAULT_CURSOR_EFFECT,
+  snow_trail_length: SNOW_TRAIL_LENGTH_DEFAULT,
+  snow_flake_size: SNOW_FLAKE_SIZE_DEFAULT,
+  snow_burst_count: SNOW_BURST_COUNT_DEFAULT,
 };
 
 function coerceFiniteEntryNumber(
@@ -248,6 +264,33 @@ export function clampEntryGifChromaTolerance(value: unknown): number {
   );
 }
 
+export function clampSnowTrailLength(value: unknown): number {
+  return coerceFiniteEntryNumber(
+    value,
+    SNOW_TRAIL_LENGTH_DEFAULT,
+    SNOW_TRAIL_LENGTH_MIN,
+    SNOW_TRAIL_LENGTH_MAX,
+  );
+}
+
+export function clampSnowFlakeSize(value: unknown): number {
+  return coerceFiniteEntryNumber(
+    value,
+    SNOW_FLAKE_SIZE_DEFAULT,
+    SNOW_FLAKE_SIZE_MIN,
+    SNOW_FLAKE_SIZE_MAX,
+  );
+}
+
+export function clampSnowBurstCount(value: unknown): number {
+  return coerceFiniteEntryNumber(
+    value,
+    SNOW_BURST_COUNT_DEFAULT,
+    SNOW_BURST_COUNT_MIN,
+    SNOW_BURST_COUNT_MAX,
+  );
+}
+
 export function sanitizeEntryGifCustomization(
   input: Partial<EntryGifCustomization> | null | undefined,
 ): EntryGifCustomization {
@@ -278,6 +321,9 @@ export function sanitizeEntryGifCustomization(
       input?.entry_music_start_with_splash,
     ),
     cursor_effect: sanitizeCursorEffect(input?.cursor_effect),
+    snow_trail_length: clampSnowTrailLength(input?.snow_trail_length),
+    snow_flake_size: clampSnowFlakeSize(input?.snow_flake_size),
+    snow_burst_count: clampSnowBurstCount(input?.snow_burst_count),
   };
 }
 
@@ -302,6 +348,9 @@ export interface ProfileRecord {
   lightning_cursor_color: string | null;
   lightning_trail_length: number | null;
   cursor_effect?: CursorEffectType | null;
+  snow_trail_length?: number | null;
+  snow_flake_size?: number | null;
+  snow_burst_count?: number | null;
   avatar_url: string | null;
   avatar_decoration_url: string | null;
   discord_id: string | null;
@@ -432,6 +481,9 @@ const PROTECTED_PROFILE_KEYS = new Set<string>([
   'entry_gif_chroma_tolerance',
   'entry_music_start_with_splash',
   'cursor_effect',
+  'snow_trail_length',
+  'snow_flake_size',
+  'snow_burst_count',
 ]);
 
 const URL_PROFILE_KEYS = [
@@ -1282,6 +1334,9 @@ const ENTRY_GIF_EXTENDED_ONLY_COLUMN_SET = new Set<string>([
   'entry_gif_chroma_tolerance',
   'entry_music_start_with_splash',
   'cursor_effect',
+  'snow_trail_length',
+  'snow_flake_size',
+  'snow_burst_count',
 ]);
 
 const ENTRY_GIF_SELECT_COLUMN_LIST = [
@@ -1295,6 +1350,9 @@ const ENTRY_GIF_SELECT_COLUMN_LIST = [
   'entry_gif_chroma_tolerance',
   'entry_music_start_with_splash',
   'cursor_effect',
+  'snow_trail_length',
+  'snow_flake_size',
+  'snow_burst_count',
 ] as const;
 
 function dedupeSelectColumns(cols: readonly string[] | string): string {
@@ -1379,6 +1437,9 @@ function parseEntryGifRow(input: unknown): EntryGifCustomization {
     ),
     entry_music_start_with_splash: row.entry_music_start_with_splash === true,
     cursor_effect: sanitizeCursorEffect(row.cursor_effect),
+    snow_trail_length: clampSnowTrailLength(row.snow_trail_length),
+    snow_flake_size: clampSnowFlakeSize(row.snow_flake_size),
+    snow_burst_count: clampSnowBurstCount(row.snow_burst_count),
   };
 }
 
@@ -1548,7 +1609,8 @@ export async function fetchEntryGifCustomization(
     let res = await queryByColumn(column, value, activeCols);
 
     // If an optional extended column hasn't been added yet, drop only that missing column and retry
-    for (let attempt = 0; attempt < 5; attempt++) {
+    const maxAttempts = ENTRY_GIF_EXTENDED_ONLY_COLUMN_SET.size + 1;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
       if (!res.error || !isMissingColumnError(res.error)) break;
       const missingCol = extractMissingColumnName(res.error);
       if (
@@ -1796,6 +1858,9 @@ export async function saveEntryGifCustomization(
       safePayload.entry_music_start_with_splash,
     ),
     cursor_effect: targetHasPremiere ? requestedCursorEffect : 'none',
+    snow_trail_length: clampSnowTrailLength(safePayload.snow_trail_length),
+    snow_flake_size: clampSnowFlakeSize(safePayload.snow_flake_size),
+    snow_burst_count: clampSnowBurstCount(safePayload.snow_burst_count),
   });
 
   let activeFields: Record<string, unknown> = extendedEntryGifFields;
@@ -1827,7 +1892,8 @@ export async function saveEntryGifCustomization(
   // If an extended column is missing in DB (`42703`/`PGRST204`), only fall back silently if
   // that column is still at its default value; if the user actively customized it (or a core column
   // is missing), surface the exact missing column name in the UI error toast.
-  for (let attempt = 0; attempt < 5; attempt++) {
+  const maxAttempts = ENTRY_GIF_EXTENDED_ONLY_COLUMN_SET.size + 1;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
     if (!primaryRes.error || !isMissingColumnError(primaryRes.error)) break;
     const missingCol = extractMissingColumnName(primaryRes.error);
     const isOptionalExtended = Boolean(

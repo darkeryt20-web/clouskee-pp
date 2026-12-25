@@ -7,6 +7,9 @@ import {
   clampEntryGifFadeInMs,
   clampEntryGifFadeMs,
   clampEntryGifOpacity,
+  clampSnowBurstCount,
+  clampSnowFlakeSize,
+  clampSnowTrailLength,
   CustomCursorStyle,
   CustomRoleBadge,
   CursorEffectType,
@@ -421,6 +424,9 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
     300,
     Math.max(30, Math.round(Number(profile.lightning_trail_length ?? 120) || 120)),
   );
+  const snowTrailLength = clampSnowTrailLength(profile.snow_trail_length);
+  const snowFlakeSize = clampSnowFlakeSize(profile.snow_flake_size);
+  const snowBurstCount = clampSnowBurstCount(profile.snow_burst_count);
 
   const animatedBrowserTitle = useAnimatedPageTitle(profile);
 
@@ -1094,6 +1100,9 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
       {/* Snow Cursor Trail & Frost Burst Canvas Overlay */}
       <SnowCursorCanvas
         enabled={snowCursorEnabled}
+        trailLength={snowTrailLength}
+        flakeSize={snowFlakeSize}
+        burstCount={snowBurstCount}
         isPreview={isPreview}
         containerRef={containerRef}
       />
