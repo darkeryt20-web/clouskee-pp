@@ -9,11 +9,13 @@ import {
   clampEntryGifOpacity,
   CustomCursorStyle,
   CustomRoleBadge,
+  CursorEffectType,
   GlobalNameEffect,
   hasPremiumAccess,
   MusicCardPosition,
   normalizeDiscordActivityPosition,
   ProfileRecord,
+  sanitizeCursorEffect,
 } from '../lib/supabase';
 import {sanitizeExternalUrl} from '../lib/domain';
 import {
@@ -28,6 +30,7 @@ import {
 } from './DiscordActivityCard';
 import {CustomCursorLayer, useFinePointer} from './CustomCursorLayer';
 import {LightningCursorCanvas} from './LightningCursorCanvas';
+import {SnowCursorCanvas} from './SnowCursorCanvas';
 import {SmartBackgroundVideo, SmartImage} from './CloudinaryMedia';
 import {EntryGifOverlay, EntryLifecyclePhase} from './EntryGifOverlay';
 import {usePerformanceProfile} from '../hooks/usePerformanceProfile';
@@ -404,11 +407,12 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
     !reduceAnimations;
   const customCursorStyle: CustomCursorStyle =
     profile.custom_cursor_style ?? 'dot_ring';
-  const canUseLightningCursor = hasPremiumAccess(profile);
-  const lightningCursorEnabled =
-    Boolean(profile.lightning_cursor_enabled) &&
-    canUseLightningCursor &&
-    !reduceAnimations;
+  const canUseCursorEffects = hasPremiumAccess(profile);
+  const rawCursorEffect = sanitizeCursorEffect(profile.cursor_effect);
+  const activeCursorEffect: CursorEffectType =
+    canUseCursorEffects && !reduceAnimations ? rawCursorEffect : 'none';
+  const lightningCursorEnabled = activeCursorEffect === 'lightning';
+  const snowCursorEnabled = activeCursorEffect === 'snow';
   const lightningCursorColor = sanitizeHexColor(
     profile.lightning_cursor_color,
     '#f43f5e',
@@ -1083,6 +1087,13 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
         enabled={lightningCursorEnabled}
         color={lightningCursorColor}
         trailLength={lightningTrailLength}
+        isPreview={isPreview}
+        containerRef={containerRef}
+      />
+
+      {/* Snow Cursor Trail & Frost Burst Canvas Overlay */}
+      <SnowCursorCanvas
+        enabled={snowCursorEnabled}
         isPreview={isPreview}
         containerRef={containerRef}
       />

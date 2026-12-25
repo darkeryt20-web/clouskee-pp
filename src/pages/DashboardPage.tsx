@@ -12,6 +12,7 @@ import {
   AlertCircle,
   ArrowDown,
   ArrowUp,
+  Ban,
   Check,
   CheckCircle2,
   Copy,
@@ -31,6 +32,7 @@ import {
   RefreshCw,
   Save,
   ShieldCheck,
+  Snowflake,
   Sparkles,
   Trash2,
   Upload,
@@ -48,7 +50,9 @@ import {
   clampEntryGifFadeInMs,
   clampEntryGifFadeMs,
   clampEntryGifOpacity,
+  CursorEffectType,
   CustomCursorStyle,
+  DEFAULT_CURSOR_EFFECT,
   DISCORD_ACTIVITY_Z_DEFAULT,
   DISCORD_ACTIVITY_Z_MAX,
   DISCORD_ACTIVITY_Z_MIN,
@@ -76,6 +80,7 @@ import {
   PageTitleMode,
   ProfileLinkItem,
   ProfileRecord,
+  sanitizeCursorEffect,
   saveEntryGifCustomization,
   SocialPresetKey,
   verifyAdminAccessInSupabase,
@@ -256,7 +261,9 @@ export function DashboardPage() {
   const [customCursorStyle, setCustomCursorStyle] =
     useState<CustomCursorStyle>('dot_ring');
   const [customCursorUrl, setCustomCursorUrl] = useState('');
-  const [lightningCursorEnabled, setLightningCursorEnabled] = useState(false);
+  const [cursorEffect, setCursorEffect] = useState<CursorEffectType>(
+    DEFAULT_CURSOR_EFFECT,
+  );
   const [lightningCursorColor, setLightningCursorColor] = useState('#f43f5e');
   const [lightningTrailLength, setLightningTrailLength] = useState(120);
 
@@ -306,8 +313,7 @@ export function DashboardPage() {
   const [errorMessage, setErrorMessage] = useState('');
   const [copied, setCopied] = useState(false);
   const [verifiedIsAdmin, setVerifiedIsAdmin] = useState(false);
-  const [showLightningUpgradePrompt, setShowLightningUpgradePrompt] =
-    useState(false);
+  const [showCursorUpgradePrompt, setShowCursorUpgradePrompt] = useState(false);
   const hydratedProfileIdRef = useRef<string | null>(null);
   const lastSavedEntryGifRef = useRef<{
     entry_gif_enabled: boolean;
@@ -319,6 +325,7 @@ export function DashboardPage() {
     entry_gif_remove_green: boolean;
     entry_gif_chroma_tolerance: number;
     entry_music_start_with_splash: boolean;
+    cursor_effect: CursorEffectType;
   }>({
     entry_gif_enabled: false,
     entry_gif_url: '',
@@ -329,6 +336,7 @@ export function DashboardPage() {
     entry_gif_remove_green: false,
     entry_gif_chroma_tolerance: ENTRY_GIF_CHROMA_TOLERANCE_DEFAULT,
     entry_music_start_with_splash: false,
+    cursor_effect: DEFAULT_CURSOR_EFFECT,
   });
 
   useEffect(() => {
@@ -395,7 +403,6 @@ export function DashboardPage() {
     setCustomCursorEnabled(Boolean(activeProfile.custom_cursor_enabled));
     setCustomCursorStyle(activeProfile.custom_cursor_style ?? 'dot_ring');
     setCustomCursorUrl(activeProfile.custom_cursor_url ?? '');
-    setLightningCursorEnabled(Boolean(activeProfile.lightning_cursor_enabled));
     setLightningCursorColor(
       sanitizeHexColor(activeProfile.lightning_cursor_color, '#f43f5e'),
     );
@@ -448,7 +455,7 @@ export function DashboardPage() {
     setDiscordActivity(activeProfile.discord_activity ?? null);
   }, [activeProfile, activeProfile?.discord_activity]);
 
-  // Load Entry GIF settings exclusively from `user_customizations`
+  // Load Entry GIF & Cursor Effect settings exclusively from `user_customizations`
   useEffect(() => {
     if (!activeProfile?.id) {
       setEntryGifEnabled(false);
@@ -460,6 +467,7 @@ export function DashboardPage() {
       setEntryGifRemoveGreen(false);
       setEntryGifChromaTolerance(ENTRY_GIF_CHROMA_TOLERANCE_DEFAULT);
       setEntryMusicStartWithSplash(false);
+      setCursorEffect(DEFAULT_CURSOR_EFFECT);
       lastSavedEntryGifRef.current = {
         entry_gif_enabled: false,
         entry_gif_url: '',
@@ -470,6 +478,7 @@ export function DashboardPage() {
         entry_gif_remove_green: false,
         entry_gif_chroma_tolerance: ENTRY_GIF_CHROMA_TOLERANCE_DEFAULT,
         entry_music_start_with_splash: false,
+        cursor_effect: DEFAULT_CURSOR_EFFECT,
       };
       return;
     }
@@ -497,6 +506,7 @@ export function DashboardPage() {
         );
         const nextStartMusicWithSplash =
           res.data.entry_music_start_with_splash === true;
+        const nextCursorEffect = sanitizeCursorEffect(res.data.cursor_effect);
 
         setEntryGifEnabled(nextEnabled);
         setEntryGifUrl(nextUrl);
@@ -507,6 +517,7 @@ export function DashboardPage() {
         setEntryGifRemoveGreen(nextRemoveGreen);
         setEntryGifChromaTolerance(nextChromaTolerance);
         setEntryMusicStartWithSplash(nextStartMusicWithSplash);
+        setCursorEffect(nextCursorEffect);
         lastSavedEntryGifRef.current = {
           entry_gif_enabled: nextEnabled,
           entry_gif_url: nextUrl,
@@ -517,6 +528,7 @@ export function DashboardPage() {
           entry_gif_remove_green: nextRemoveGreen,
           entry_gif_chroma_tolerance: nextChromaTolerance,
           entry_music_start_with_splash: nextStartMusicWithSplash,
+          cursor_effect: nextCursorEffect,
         };
       },
     );
@@ -604,7 +616,7 @@ export function DashboardPage() {
     };
   }, [draftUsername, activeProfile]);
 
-  const canUseLightningCursor = hasPremiumAccess(
+  const canUsePremiereCursor = hasPremiumAccess(
     activeProfile,
     verifiedIsAdmin,
   );
@@ -612,6 +624,9 @@ export function DashboardPage() {
   const liveDraftProfile: ProfileRecord | null = useMemo(() => {
     if (!activeProfile) return null;
     const canUsePremium = hasPremiumAccess(activeProfile, verifiedIsAdmin);
+    const activePreviewCursorEffect: CursorEffectType = canUsePremium
+      ? sanitizeCursorEffect(cursorEffect)
+      : 'none';
     return {
       ...activeProfile,
       is_admin: verifiedIsAdmin || Boolean(activeProfile.is_admin),
@@ -628,7 +643,8 @@ export function DashboardPage() {
       custom_cursor_enabled: customCursorEnabled,
       custom_cursor_style: customCursorStyle,
       custom_cursor_url: customCursorUrl.trim() || null,
-      lightning_cursor_enabled: canUsePremium ? lightningCursorEnabled : false,
+      cursor_effect: activePreviewCursorEffect,
+      lightning_cursor_enabled: activePreviewCursorEffect === 'lightning',
       lightning_cursor_color: lightningCursorColor,
       lightning_trail_length: lightningTrailLength,
       avatar_url: avatarUrl.trim() || null,
@@ -691,7 +707,7 @@ export function DashboardPage() {
     customCursorEnabled,
     customCursorStyle,
     customCursorUrl,
-    lightningCursorEnabled,
+    cursorEffect,
     lightningCursorColor,
     lightningTrailLength,
     avatarUrl,
@@ -892,6 +908,9 @@ export function DashboardPage() {
       const nextChromaTolerance = clampEntryGifChromaTolerance(
         entryGifChromaTolerance,
       );
+      const effectiveCursorEffect: CursorEffectType = canUsePremiereCursor
+        ? sanitizeCursorEffect(cursorEffect)
+        : 'none';
       const res = await saveEntryGifCustomization(
         activeProfile.id,
         {
@@ -904,6 +923,7 @@ export function DashboardPage() {
           entry_gif_remove_green: entryGifRemoveGreen,
           entry_gif_chroma_tolerance: nextChromaTolerance,
           entry_music_start_with_splash: entryMusicStartWithSplash,
+          cursor_effect: effectiveCursorEffect,
         },
         getSessionIdentity(),
       );
@@ -920,6 +940,7 @@ export function DashboardPage() {
         entry_gif_remove_green: entryGifRemoveGreen,
         entry_gif_chroma_tolerance: nextChromaTolerance,
         entry_music_start_with_splash: entryMusicStartWithSplash,
+        cursor_effect: effectiveCursorEffect,
       };
     }
   };
@@ -1098,6 +1119,9 @@ export function DashboardPage() {
         const nextChromaTolerance = clampEntryGifChromaTolerance(
           entryGifChromaTolerance,
         );
+        const effectiveCursorEffect: CursorEffectType = canUsePremiereCursor
+          ? sanitizeCursorEffect(cursorEffect)
+          : 'none';
         const res = await saveEntryGifCustomization(
           activeProfile.id,
           {
@@ -1110,6 +1134,7 @@ export function DashboardPage() {
             entry_gif_remove_green: entryGifRemoveGreen,
             entry_gif_chroma_tolerance: nextChromaTolerance,
             entry_music_start_with_splash: entryMusicStartWithSplash,
+            cursor_effect: effectiveCursorEffect,
           },
           getSessionIdentity(),
         );
@@ -1126,6 +1151,7 @@ export function DashboardPage() {
           entry_gif_remove_green: entryGifRemoveGreen,
           entry_gif_chroma_tolerance: nextChromaTolerance,
           entry_music_start_with_splash: entryMusicStartWithSplash,
+          cursor_effect: effectiveCursorEffect,
         };
       }
       setSaveMessage(
@@ -1371,6 +1397,21 @@ export function DashboardPage() {
       safeEntryGifUrl = checked;
     }
 
+    const requestedCursorEffect = sanitizeCursorEffect(cursorEffect);
+    if (
+      !canUsePremiereCursor &&
+      (requestedCursorEffect === 'lightning' ||
+        requestedCursorEffect === 'snow')
+    ) {
+      setErrorMessage(
+        'Premiere access is required to save Lightning or Snow cursor effects.',
+      );
+      return;
+    }
+    const nextCursorEffect: CursorEffectType = canUsePremiereCursor
+      ? requestedCursorEffect
+      : 'none';
+
     const nextEntryGifFadeInMs = clampEntryGifFadeInMs(entryGifFadeInMs);
     const nextEntryGifFadeMs = clampEntryGifFadeMs(entryGifFadeMs);
     const nextEntryGifDurationMs = clampEntryGifDurationMs(entryGifDurationMs);
@@ -1392,7 +1433,8 @@ export function DashboardPage() {
       nextEntryGifChromaTolerance !==
         lastSavedEntryGifRef.current.entry_gif_chroma_tolerance ||
       entryMusicStartWithSplash !==
-        lastSavedEntryGifRef.current.entry_music_start_with_splash;
+        lastSavedEntryGifRef.current.entry_music_start_with_splash ||
+      nextCursorEffect !== lastSavedEntryGifRef.current.cursor_effect;
 
     setSaving(true);
     try {
@@ -1409,9 +1451,8 @@ export function DashboardPage() {
         custom_cursor_enabled: customCursorEnabled,
         custom_cursor_style: customCursorStyle,
         custom_cursor_url: safeCursorUrl,
-        lightning_cursor_enabled: canUseLightningCursor
-          ? lightningCursorEnabled
-          : false,
+        lightning_cursor_enabled:
+          canUsePremiereCursor && nextCursorEffect === 'lightning',
         lightning_cursor_color: cleanLightningColor,
         lightning_trail_length: lightningTrailLength,
         avatar_url: safeAvatar,
@@ -1467,6 +1508,7 @@ export function DashboardPage() {
             entry_gif_remove_green: entryGifRemoveGreen,
             entry_gif_chroma_tolerance: nextEntryGifChromaTolerance,
             entry_music_start_with_splash: entryMusicStartWithSplash,
+            cursor_effect: nextCursorEffect,
           },
           getSessionIdentity(),
         );
@@ -1483,6 +1525,7 @@ export function DashboardPage() {
           entry_gif_remove_green: entryGifRemoveGreen,
           entry_gif_chroma_tolerance: nextEntryGifChromaTolerance,
           entry_music_start_with_splash: entryMusicStartWithSplash,
+          cursor_effect: nextCursorEffect,
         };
       }
 
@@ -3071,86 +3114,151 @@ export function DashboardPage() {
                     )}
                   </div>
 
-                  {/* Electric Lightning Cursor Controls (Premium & Admin) */}
+                  {/* Premiere Cursor Effect Selector (None | Lightning | Snow) */}
                   <div className="rounded-xl bg-[#07030d]/80 border border-purple-500/20 p-4 space-y-4">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                       <div className="flex items-center gap-2.5">
-                        <div className="w-8 h-8 rounded-lg bg-rose-500/15 border border-rose-500/30 flex items-center justify-center shrink-0">
-                          <Zap className="w-4 h-4 text-rose-400" />
+                        <div className="w-8 h-8 rounded-lg bg-purple-500/15 border border-purple-500/30 flex items-center justify-center shrink-0">
+                          <Sparkles className="w-4 h-4 text-purple-300" />
                         </div>
                         <div>
                           <div className="flex items-center gap-2">
                             <p className="text-xs font-semibold text-white">
-                              Lightning Cursor
+                              Cursor Effect
                             </p>
-                            {!canUseLightningCursor && (
+                            {!canUsePremiereCursor && (
                               <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 border border-amber-400/40 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-200">
                                 <Crown className="w-2.5 h-2.5 text-amber-400" />
-                                <span>PREMIUM</span>
+                                <span>Premiere</span>
                               </span>
                             )}
                           </div>
                           <p className="text-[11px] text-slate-400">
-                            Trailing electric lightning bolts on hover and radial shockwave bursts on click.
+                            Choose an animated cursor trail and click burst effect for your public profile.
                           </p>
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={
-                          canUseLightningCursor ? lightningCursorEnabled : false
-                        }
-                        onClick={() => {
-                          if (!canUseLightningCursor) {
-                            setShowLightningUpgradePrompt(true);
-                            return;
-                          }
-                          setShowLightningUpgradePrompt(false);
-                          setLightningCursorEnabled((p) => !p);
-                        }}
-                        className={`inline-flex items-center justify-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-all cursor-pointer shrink-0 ${
-                          !canUseLightningCursor
-                            ? 'bg-[#0b0615] border-amber-500/30 text-amber-200/90 hover:border-amber-400/60'
-                            : lightningCursorEnabled
-                              ? 'bg-rose-500/20 border-rose-400/60 text-white shadow-[0_0_18px_rgba(244,63,94,0.28)]'
-                              : 'bg-[#0b0615] border-purple-500/25 text-slate-300 hover:text-white'
-                        }`}
-                      >
-                        {!canUseLightningCursor ? (
-                          <>
-                            <Lock className="w-3.5 h-3.5 text-amber-400" />
-                            <span>Locked · Upgrade</span>
-                          </>
-                        ) : (
-                          <>
-                            <Zap
-                              className={`w-3.5 h-3.5 ${
-                                lightningCursorEnabled
-                                  ? 'text-rose-400'
-                                  : 'text-slate-400'
-                              }`}
-                            />
-                            <span>
-                              Lightning Cursor:{' '}
-                              {lightningCursorEnabled ? 'ON' : 'OFF'}
-                            </span>
-                          </>
-                        )}
-                      </button>
                     </div>
 
-                    {!canUseLightningCursor && showLightningUpgradePrompt && (
+                    <div
+                      role="radiogroup"
+                      aria-label="Cursor Effect"
+                      className="grid grid-cols-1 sm:grid-cols-3 gap-2.5"
+                    >
+                      {(
+                        [
+                          {
+                            id: 'none' as const,
+                            label: 'None',
+                            description: 'Default (Off)',
+                            premiereOnly: false,
+                          },
+                          {
+                            id: 'lightning' as const,
+                            label: 'Lightning',
+                            description: 'Electric trail & burst',
+                            premiereOnly: true,
+                          },
+                          {
+                            id: 'snow' as const,
+                            label: 'Snow',
+                            description: 'Snowflakes & frost ring',
+                            premiereOnly: true,
+                          },
+                        ] as const
+                      ).map((option) => {
+                        const isLocked =
+                          option.premiereOnly && !canUsePremiereCursor;
+                        const effectiveSelected = canUsePremiereCursor
+                          ? cursorEffect === option.id
+                          : option.id === 'none';
+
+                        const activeClasses =
+                          option.id === 'lightning'
+                            ? 'bg-rose-500/18 border-rose-400/60 text-white shadow-[0_0_18px_rgba(244,63,94,0.22)]'
+                            : option.id === 'snow'
+                              ? 'bg-sky-500/18 border-sky-400/60 text-white shadow-[0_0_18px_rgba(56,189,248,0.22)]'
+                              : 'bg-purple-600/22 border-purple-400/60 text-white';
+
+                        return (
+                          <button
+                            key={option.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={effectiveSelected}
+                            aria-disabled={isLocked}
+                            onClick={() => {
+                              if (isLocked) {
+                                setShowCursorUpgradePrompt(true);
+                                return;
+                              }
+                              setShowCursorUpgradePrompt(false);
+                              setCursorEffect(option.id);
+                            }}
+                            className={`relative flex flex-col items-start gap-1.5 rounded-xl border p-3 text-left transition-all ${
+                              isLocked
+                                ? 'bg-[#0b0615]/70 border-amber-500/25 text-slate-400 cursor-not-allowed opacity-85 hover:border-amber-400/45'
+                                : effectiveSelected
+                                  ? `${activeClasses} cursor-pointer`
+                                  : 'bg-[#0b0615] border-purple-500/20 text-slate-300 hover:border-purple-400/45 hover:text-white cursor-pointer'
+                            }`}
+                          >
+                            <div className="w-full flex items-center justify-between gap-2">
+                              <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
+                                {option.id === 'none' && (
+                                  <Ban className="w-3.5 h-3.5 text-slate-400" />
+                                )}
+                                {option.id === 'lightning' && (
+                                  <Zap
+                                    className={`w-3.5 h-3.5 ${
+                                      effectiveSelected
+                                        ? 'text-rose-400'
+                                        : 'text-rose-300/80'
+                                    }`}
+                                  />
+                                )}
+                                {option.id === 'snow' && (
+                                  <Snowflake
+                                    className={`w-3.5 h-3.5 ${
+                                      effectiveSelected
+                                        ? 'text-sky-300'
+                                        : 'text-sky-300/80'
+                                    }`}
+                                  />
+                                )}
+                                <span>{option.label}</span>
+                              </span>
+
+                              {isLocked ? (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 border border-amber-400/40 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-amber-200">
+                                  <Lock className="w-2.5 h-2.5 text-amber-300" />
+                                  <span>Premiere</span>
+                                </span>
+                              ) : effectiveSelected ? (
+                                <Check className="w-3.5 h-3.5 text-white shrink-0" />
+                              ) : null}
+                            </div>
+                            <span className="text-[11px] text-slate-400 leading-tight">
+                              {option.description}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {!canUsePremiereCursor && (
                       <div className="rounded-xl bg-amber-950/30 border border-amber-400/35 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div className="text-xs text-amber-100">
                           <span className="font-semibold text-white">
-                            Premium Feature:
+                            {showCursorUpgradePrompt
+                              ? 'Premiere Locked:'
+                              : 'Premiere Required:'}
                           </span>{' '}
-                          Upgrade to the{' '}
+                          Upgrade to{' '}
                           <span className="font-semibold text-amber-200">
-                            Premium Plan
+                            Premiere
                           </span>{' '}
-                          to unlock the Electric Lightning Cursor effect on your profile.
+                          to unlock and save the Lightning and Snow cursor effects.
                         </div>
                         <Link
                           to="/pricing"
@@ -3162,7 +3270,16 @@ export function DashboardPage() {
                       </div>
                     )}
 
-                    {canUseLightningCursor && lightningCursorEnabled && (
+                    {canUsePremiereCursor && cursorEffect === 'snow' && (
+                      <div className="rounded-xl bg-sky-950/30 border border-sky-400/30 px-3.5 py-2.5 flex items-center gap-2.5 text-[11px] text-sky-100">
+                        <Snowflake className="w-4 h-4 text-sky-300 shrink-0" />
+                        <span>
+                          Snow Cursor enabled — soft glowing snowflakes follow your cursor and scatter into an icy frost ring on click.
+                        </span>
+                      </div>
+                    )}
+
+                    {canUsePremiereCursor && cursorEffect === 'lightning' && (
                       <div className="space-y-3 pt-3 border-t border-purple-500/15">
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                           <label

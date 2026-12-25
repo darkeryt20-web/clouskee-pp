@@ -142,6 +142,17 @@ export const ENTRY_GIF_CHROMA_TOLERANCE_MIN = 20;
 export const ENTRY_GIF_CHROMA_TOLERANCE_MAX = 120;
 export const ENTRY_GIF_CHROMA_TOLERANCE_DEFAULT = 60;
 
+export type CursorEffectType = 'none' | 'lightning' | 'snow';
+
+export const DEFAULT_CURSOR_EFFECT: CursorEffectType = 'none';
+
+export function sanitizeCursorEffect(value: unknown): CursorEffectType {
+  if (value === 'lightning' || value === 'snow') {
+    return value;
+  }
+  return 'none';
+}
+
 export interface EntryGifCustomization {
   entry_gif_enabled: boolean;
   entry_gif_url: string | null;
@@ -152,6 +163,7 @@ export interface EntryGifCustomization {
   entry_gif_remove_green: boolean;
   entry_gif_chroma_tolerance: number;
   entry_music_start_with_splash: boolean;
+  cursor_effect: CursorEffectType;
 }
 
 export const DEFAULT_ENTRY_GIF_CUSTOMIZATION: EntryGifCustomization = {
@@ -164,6 +176,7 @@ export const DEFAULT_ENTRY_GIF_CUSTOMIZATION: EntryGifCustomization = {
   entry_gif_remove_green: false,
   entry_gif_chroma_tolerance: ENTRY_GIF_CHROMA_TOLERANCE_DEFAULT,
   entry_music_start_with_splash: false,
+  cursor_effect: DEFAULT_CURSOR_EFFECT,
 };
 
 function coerceFiniteEntryNumber(
@@ -264,6 +277,7 @@ export function sanitizeEntryGifCustomization(
     entry_music_start_with_splash: Boolean(
       input?.entry_music_start_with_splash,
     ),
+    cursor_effect: sanitizeCursorEffect(input?.cursor_effect),
   };
 }
 
@@ -287,6 +301,7 @@ export interface ProfileRecord {
   lightning_cursor_enabled: boolean | null;
   lightning_cursor_color: string | null;
   lightning_trail_length: number | null;
+  cursor_effect?: CursorEffectType | null;
   avatar_url: string | null;
   avatar_decoration_url: string | null;
   discord_id: string | null;
@@ -343,20 +358,49 @@ export interface ProfileRecord {
   views: number;
   monthly_views: number;
   plan: string | null;
+  is_premium?: boolean | null;
   is_admin?: boolean | null;
   custom_roles?: (string | CustomRoleBadge)[] | null;
   created_at?: string;
 }
 
 export function hasPremiumAccess(
-  profile: Pick<ProfileRecord, 'plan' | 'is_admin'> | null | undefined,
+  profile:
+    | (Pick<ProfileRecord, 'plan' | 'is_admin'> & {
+        is_premium?: boolean | null;
+        custom_roles?: (string | CustomRoleBadge)[] | null;
+        badges?: string[] | null;
+      })
+    | null
+    | undefined,
   verifiedIsAdmin = false,
 ): boolean {
   if (!profile) return false;
+  const planLower =
+    typeof profile.plan === 'string' ? profile.plan.trim().toLowerCase() : '';
+  const hasPremiereRole = Array.isArray(profile.custom_roles)
+    ? profile.custom_roles.some((role) => {
+        const name = (typeof role === 'string' ? role : role?.name ?? '')
+          .trim()
+          .toLowerCase();
+        return name === 'premiere' || name === 'premium';
+      })
+    : false;
+  const hasPremiereBadge = Array.isArray(profile.badges)
+    ? profile.badges.some((badge) => {
+        const lower = String(badge ?? '').toLowerCase();
+        return lower.includes('premiere') || lower.includes('premium');
+      })
+    : false;
+
   return (
-    profile.plan === 'premium' ||
+    planLower === 'premium' ||
+    planLower === 'premiere' ||
+    profile.is_premium === true ||
     profile.is_admin === true ||
-    verifiedIsAdmin === true
+    verifiedIsAdmin === true ||
+    hasPremiereRole ||
+    hasPremiereBadge
   );
 }
 
@@ -368,6 +412,7 @@ export interface SessionIdentity {
 const PROTECTED_PROFILE_KEYS = new Set<string>([
   'id',
   'is_admin',
+  'is_premium',
   'plan',
   'custom_roles',
   'views',
@@ -376,7 +421,7 @@ const PROTECTED_PROFILE_KEYS = new Set<string>([
   'firebase_uid',
   'discord_id',
   'discord_activity',
-  // Entry GIF settings live exclusively in `user_customizations`, never `profiles`
+  // Entry GIF & cursor_effect settings live exclusively in `user_customizations`, never `profiles`
   'entry_gif_enabled',
   'entry_gif_url',
   'entry_gif_fade_in_ms',
@@ -386,6 +431,7 @@ const PROTECTED_PROFILE_KEYS = new Set<string>([
   'entry_gif_remove_green',
   'entry_gif_chroma_tolerance',
   'entry_music_start_with_splash',
+  'cursor_effect',
 ]);
 
 const URL_PROFILE_KEYS = [
@@ -1235,6 +1281,7 @@ const ENTRY_GIF_EXTENDED_ONLY_COLUMN_SET = new Set<string>([
   'entry_gif_remove_green',
   'entry_gif_chroma_tolerance',
   'entry_music_start_with_splash',
+  'cursor_effect',
 ]);
 
 const ENTRY_GIF_SELECT_COLUMN_LIST = [
@@ -1247,6 +1294,7 @@ const ENTRY_GIF_SELECT_COLUMN_LIST = [
   'entry_gif_remove_green',
   'entry_gif_chroma_tolerance',
   'entry_music_start_with_splash',
+  'cursor_effect',
 ] as const;
 
 function dedupeSelectColumns(cols: readonly string[] | string): string {
@@ -1330,6 +1378,7 @@ function parseEntryGifRow(input: unknown): EntryGifCustomization {
       row.entry_gif_chroma_tolerance,
     ),
     entry_music_start_with_splash: row.entry_music_start_with_splash === true,
+    cursor_effect: sanitizeCursorEffect(row.cursor_effect),
   };
 }
 
@@ -1665,7 +1714,7 @@ export async function saveEntryGifCustomization(
   // Verify the target profile exists and belongs to the authenticated user session
   const {data: targetRow, error: lookupError} = await supabase
     .from('profiles')
-    .select('id, firebase_uid, discord_id')
+    .select('id, firebase_uid, discord_id, plan, is_admin, custom_roles')
     .eq('id', cleanProfileId)
     .maybeSingle();
 
@@ -1709,6 +1758,21 @@ export async function saveEntryGifCustomization(
     };
   }
 
+  const targetHasPremiere = hasPremiumAccess(
+    targetRow as Pick<ProfileRecord, 'plan' | 'is_admin' | 'custom_roles'>,
+  );
+  const requestedCursorEffect = sanitizeCursorEffect(safePayload.cursor_effect);
+  if (
+    !targetHasPremiere &&
+    (requestedCursorEffect === 'lightning' || requestedCursorEffect === 'snow')
+  ) {
+    return {
+      data: null,
+      error:
+        'Premiere access is required to save Lightning or Snow cursor effects.',
+    };
+  }
+
   // Strict Entry GIF fields only (never default/mock URLs), numeric values strictly coerced
   const baseEntryGifFields = stripUndefinedKeys({
     entry_gif_enabled: Boolean(safePayload.entry_gif_enabled),
@@ -1731,6 +1795,7 @@ export async function saveEntryGifCustomization(
     entry_music_start_with_splash: Boolean(
       safePayload.entry_music_start_with_splash,
     ),
+    cursor_effect: targetHasPremiere ? requestedCursorEffect : 'none',
   });
 
   let activeFields: Record<string, unknown> = extendedEntryGifFields;
