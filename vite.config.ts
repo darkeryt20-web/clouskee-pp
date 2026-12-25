@@ -27,6 +27,23 @@ export default defineConfig(() => {
           }
         },
       },
+      {
+        name: 'discord-domain-verification',
+        configureServer(server) {
+          server.middlewares.use('/.well-known/discord', (_req, res) => {
+            res.statusCode = 200;
+            res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+            res.end('dh=9b31ab1a6d3ab41251bdea3f9214de4913080a78');
+          });
+        },
+        configurePreviewServer(server) {
+          server.middlewares.use('/.well-known/discord', (_req, res) => {
+            res.statusCode = 200;
+            res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+            res.end('dh=9b31ab1a6d3ab41251bdea3f9214de4913080a78');
+          });
+        },
+      },
     ],
     resolve: {
       alias: {
