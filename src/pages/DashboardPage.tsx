@@ -235,6 +235,8 @@ export function DashboardPage() {
   const [entryGifChromaTolerance, setEntryGifChromaTolerance] = useState(
     ENTRY_GIF_CHROMA_TOLERANCE_DEFAULT,
   );
+  const [entryMusicStartWithSplash, setEntryMusicStartWithSplash] =
+    useState(false);
   const [entryGifPreviewNonce, setEntryGifPreviewNonce] = useState<
     number | null
   >(null);
@@ -316,6 +318,7 @@ export function DashboardPage() {
     entry_gif_opacity: number;
     entry_gif_remove_green: boolean;
     entry_gif_chroma_tolerance: number;
+    entry_music_start_with_splash: boolean;
   }>({
     entry_gif_enabled: false,
     entry_gif_url: '',
@@ -325,6 +328,7 @@ export function DashboardPage() {
     entry_gif_opacity: ENTRY_GIF_OPACITY_DEFAULT,
     entry_gif_remove_green: false,
     entry_gif_chroma_tolerance: ENTRY_GIF_CHROMA_TOLERANCE_DEFAULT,
+    entry_music_start_with_splash: false,
   });
 
   useEffect(() => {
@@ -455,6 +459,7 @@ export function DashboardPage() {
       setEntryGifOpacity(ENTRY_GIF_OPACITY_DEFAULT);
       setEntryGifRemoveGreen(false);
       setEntryGifChromaTolerance(ENTRY_GIF_CHROMA_TOLERANCE_DEFAULT);
+      setEntryMusicStartWithSplash(false);
       lastSavedEntryGifRef.current = {
         entry_gif_enabled: false,
         entry_gif_url: '',
@@ -464,6 +469,7 @@ export function DashboardPage() {
         entry_gif_opacity: ENTRY_GIF_OPACITY_DEFAULT,
         entry_gif_remove_green: false,
         entry_gif_chroma_tolerance: ENTRY_GIF_CHROMA_TOLERANCE_DEFAULT,
+        entry_music_start_with_splash: false,
       };
       return;
     }
@@ -486,6 +492,8 @@ export function DashboardPage() {
         const nextChromaTolerance = clampEntryGifChromaTolerance(
           res.data.entry_gif_chroma_tolerance,
         );
+        const nextStartMusicWithSplash =
+          res.data.entry_music_start_with_splash === true;
 
         setEntryGifEnabled(nextEnabled);
         setEntryGifUrl(nextUrl);
@@ -495,6 +503,7 @@ export function DashboardPage() {
         setEntryGifOpacity(nextOpacity);
         setEntryGifRemoveGreen(nextRemoveGreen);
         setEntryGifChromaTolerance(nextChromaTolerance);
+        setEntryMusicStartWithSplash(nextStartMusicWithSplash);
         lastSavedEntryGifRef.current = {
           entry_gif_enabled: nextEnabled,
           entry_gif_url: nextUrl,
@@ -504,6 +513,7 @@ export function DashboardPage() {
           entry_gif_opacity: nextOpacity,
           entry_gif_remove_green: nextRemoveGreen,
           entry_gif_chroma_tolerance: nextChromaTolerance,
+          entry_music_start_with_splash: nextStartMusicWithSplash,
         };
       },
     );
@@ -890,6 +900,7 @@ export function DashboardPage() {
           entry_gif_opacity: nextOpacity,
           entry_gif_remove_green: entryGifRemoveGreen,
           entry_gif_chroma_tolerance: nextChromaTolerance,
+          entry_music_start_with_splash: entryMusicStartWithSplash,
         },
         getSessionIdentity(),
       );
@@ -905,6 +916,7 @@ export function DashboardPage() {
         entry_gif_opacity: nextOpacity,
         entry_gif_remove_green: entryGifRemoveGreen,
         entry_gif_chroma_tolerance: nextChromaTolerance,
+        entry_music_start_with_splash: entryMusicStartWithSplash,
       };
     }
   };
@@ -1094,6 +1106,7 @@ export function DashboardPage() {
             entry_gif_opacity: nextOpacity,
             entry_gif_remove_green: entryGifRemoveGreen,
             entry_gif_chroma_tolerance: nextChromaTolerance,
+            entry_music_start_with_splash: entryMusicStartWithSplash,
           },
           getSessionIdentity(),
         );
@@ -1109,6 +1122,7 @@ export function DashboardPage() {
           entry_gif_opacity: nextOpacity,
           entry_gif_remove_green: entryGifRemoveGreen,
           entry_gif_chroma_tolerance: nextChromaTolerance,
+          entry_music_start_with_splash: entryMusicStartWithSplash,
         };
       }
       setSaveMessage(
@@ -1373,7 +1387,9 @@ export function DashboardPage() {
       entryGifRemoveGreen !==
         lastSavedEntryGifRef.current.entry_gif_remove_green ||
       nextEntryGifChromaTolerance !==
-        lastSavedEntryGifRef.current.entry_gif_chroma_tolerance;
+        lastSavedEntryGifRef.current.entry_gif_chroma_tolerance ||
+      entryMusicStartWithSplash !==
+        lastSavedEntryGifRef.current.entry_music_start_with_splash;
 
     setSaving(true);
     try {
@@ -1447,6 +1463,7 @@ export function DashboardPage() {
             entry_gif_opacity: nextEntryGifOpacity,
             entry_gif_remove_green: entryGifRemoveGreen,
             entry_gif_chroma_tolerance: nextEntryGifChromaTolerance,
+            entry_music_start_with_splash: entryMusicStartWithSplash,
           },
           getSessionIdentity(),
         );
@@ -1462,6 +1479,7 @@ export function DashboardPage() {
           entry_gif_opacity: nextEntryGifOpacity,
           entry_gif_remove_green: entryGifRemoveGreen,
           entry_gif_chroma_tolerance: nextEntryGifChromaTolerance,
+          entry_music_start_with_splash: entryMusicStartWithSplash,
         };
       }
 
@@ -2564,6 +2582,41 @@ export function DashboardPage() {
                                 </p>
                               </div>
                             )}
+                          </div>
+
+                          <div className="rounded-xl bg-[#0b0615] border border-purple-500/20 p-3 flex items-center justify-between gap-3">
+                            <div>
+                              <p className="text-xs font-semibold text-white">
+                                Play Music During Entry Splash
+                              </p>
+                              <p className="text-[11px] text-slate-400">
+                                {entryMusicStartWithSplash
+                                  ? 'ON: Music starts playing immediately when the visitor clicks to trigger the entry splash video/GIF.'
+                                  : 'OFF: Music waits until the entry splash finishes and fades out before starting.'}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={entryMusicStartWithSplash}
+                              aria-label="Play music during entry splash"
+                              onClick={() =>
+                                setEntryMusicStartWithSplash((p) => !p)
+                              }
+                              className={`w-11 h-6 rounded-full transition-colors p-0.5 cursor-pointer shrink-0 ${
+                                entryMusicStartWithSplash
+                                  ? 'bg-purple-600'
+                                  : 'bg-slate-700'
+                              }`}
+                            >
+                              <span
+                                className={`block w-5 h-5 rounded-full bg-white transition-transform ${
+                                  entryMusicStartWithSplash
+                                    ? 'translate-x-5'
+                                    : 'translate-x-0'
+                                }`}
+                              />
+                            </button>
                           </div>
 
                           {sanitizeExternalUrl(entryGifUrl) && (

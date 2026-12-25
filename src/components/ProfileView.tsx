@@ -305,6 +305,9 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
   const entryGifChromaTolerance = clampEntryGifChromaTolerance(
     profile.entry_gif_chroma_tolerance,
   );
+  const entryMusicStartWithSplash = Boolean(
+    profile.entry_music_start_with_splash,
+  );
 
   const [entryPhase, setEntryPhase] = useState<EntryLifecyclePhase>(() =>
     isPreview || !clickToEnterEnabled ? 'completed' : 'idle',
@@ -321,6 +324,7 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const gateTimerRef = useRef<number | null>(null);
   const hasUserClickedEnterRef = useRef(false);
+  const hasTriggeredEntryAudioRef = useRef(false);
 
   const lowDataMode = !isPreview && perf.isLowData;
   const reduceAnimations = !isPreview && perf.reduceAnimations;
@@ -435,6 +439,7 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
       gateTimerRef.current = null;
     }
     hasUserClickedEnterRef.current = false;
+    hasTriggeredEntryAudioRef.current = false;
     setGateExiting(false);
     setEntryGifNonce(null);
     if (isPreview || !clickToEnterEnabled) {
@@ -452,13 +457,16 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
 
   // Reset audio progress when music URL changes
   useEffect(() => {
+    hasTriggeredEntryAudioRef.current = false;
     setCurrentTime(0);
     setDuration(0);
     setIsPlaying(false);
   }, [safeMusicUrl]);
 
-  // Ordered lifecycle media gate: keep background video & audio strictly stopped
-  // during `idle`, `entering`, and `exiting`, and start ONLY once `completed`.
+  // Ordered lifecycle media gate:
+  // - Background <video> stays strictly paused during `idle`, `entering`, and `exiting`, starting only at `completed`.
+  // - Audio stays stopped on `idle`; when `entry_music_start_with_splash` is false it stays paused until `completed`,
+  //   and when `entry_music_start_with_splash` is true audio started on click continues smoothly into `completed`.
   useEffect(() => {
     const videoEl = videoRef.current;
     const audioEl = audioRef.current;
@@ -472,15 +480,22 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
           // Ignore seek errors before metadata is ready
         }
       }
-      if (audioEl) {
-        audioEl.pause();
-        try {
-          audioEl.currentTime = 0;
-        } catch {
-          // Ignore seek errors before metadata is ready
+      const allowSplashAudio =
+        entryMusicStartWithSplash &&
+        hasTriggeredEntryAudioRef.current &&
+        (entryPhase === 'entering' || entryPhase === 'exiting');
+
+      if (!allowSplashAudio) {
+        if (audioEl) {
+          audioEl.pause();
+          try {
+            audioEl.currentTime = 0;
+          } catch {
+            // Ignore seek errors before metadata is ready
+          }
         }
+        setIsPlaying(false);
       }
-      setIsPlaying(false);
       return;
     }
 
@@ -491,14 +506,17 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
     }
 
     if (safeMusicUrl && audioEl && !audioEl.muted && audioEl.volume > 0) {
-      const shouldStartAfterClick = hasUserClickedEnterRef.current;
+      const shouldStartDelayedAfterClick =
+        hasUserClickedEnterRef.current && !hasTriggeredEntryAudioRef.current;
       const shouldAutoplayWithoutGate =
         !isPreview &&
         !clickToEnterEnabled &&
         Boolean(profile.music_autoplay) &&
-        !lowDataMode;
+        !lowDataMode &&
+        !hasTriggeredEntryAudioRef.current;
 
-      if (shouldStartAfterClick || shouldAutoplayWithoutGate) {
+      if (shouldStartDelayedAfterClick || shouldAutoplayWithoutGate) {
+        hasTriggeredEntryAudioRef.current = true;
         audioEl
           .play()
           .then(() => setIsPlaying(true))
@@ -511,6 +529,7 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
     safeBgUrl,
     safeMusicUrl,
     profile.music_autoplay,
+    entryMusicStartWithSplash,
     isPreview,
     clickToEnterEnabled,
     lowDataMode,
@@ -519,6 +538,22 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
   const handleEnterSite = () => {
     if (entryPhase !== 'idle') return;
     hasUserClickedEnterRef.current = true;
+
+    const audioEl = audioRef.current;
+    if (
+      entryMusicStartWithSplash &&
+      safeMusicUrl &&
+      audioEl &&
+      !audioEl.muted &&
+      audioEl.volume > 0
+    ) {
+      // Trigger directly inside the user click handler to satisfy strict autoplay policies
+      hasTriggeredEntryAudioRef.current = true;
+      audioEl
+        .play()
+        .then(() => setIsPlaying(true))
+        .catch(() => setIsPlaying(false));
+    }
 
     const shouldShowEntryGif =
       !isPreview && entryGifEnabled && Boolean(safeEntryGifUrl);
@@ -557,7 +592,12 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
   };
 
   const toggleAudio = async () => {
-    if (!safeMusicUrl || !audioRef.current || entryPhase !== 'completed') {
+    const canInteractWithAudio =
+      entryPhase === 'completed' ||
+      (entryMusicStartWithSplash &&
+        (entryPhase === 'entering' || entryPhase === 'exiting'));
+
+    if (!safeMusicUrl || !audioRef.current || !canInteractWithAudio) {
       setIsPlaying(false);
       return;
     }
@@ -740,7 +780,8 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
           src={safeMusicUrl}
           loop
           preload={
-            entryPhase !== 'completed'
+            entryPhase === 'idle' ||
+            (!entryMusicStartWithSplash && entryPhase !== 'completed')
               ? 'none'
               : constrainedGpu
                 ? 'none'

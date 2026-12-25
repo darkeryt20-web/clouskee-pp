@@ -151,6 +151,7 @@ export interface EntryGifCustomization {
   entry_gif_opacity: number;
   entry_gif_remove_green: boolean;
   entry_gif_chroma_tolerance: number;
+  entry_music_start_with_splash: boolean;
 }
 
 export const DEFAULT_ENTRY_GIF_CUSTOMIZATION: EntryGifCustomization = {
@@ -162,6 +163,7 @@ export const DEFAULT_ENTRY_GIF_CUSTOMIZATION: EntryGifCustomization = {
   entry_gif_opacity: ENTRY_GIF_OPACITY_DEFAULT,
   entry_gif_remove_green: false,
   entry_gif_chroma_tolerance: ENTRY_GIF_CHROMA_TOLERANCE_DEFAULT,
+  entry_music_start_with_splash: false,
 };
 
 export function clampEntryGifFadeInMs(value: unknown): number {
@@ -235,6 +237,9 @@ export function sanitizeEntryGifCustomization(
     entry_gif_chroma_tolerance: clampEntryGifChromaTolerance(
       input?.entry_gif_chroma_tolerance,
     ),
+    entry_music_start_with_splash: Boolean(
+      input?.entry_music_start_with_splash,
+    ),
   };
 }
 
@@ -282,6 +287,7 @@ export interface ProfileRecord {
   entry_gif_opacity?: number | null;
   entry_gif_remove_green?: boolean | null;
   entry_gif_chroma_tolerance?: number | null;
+  entry_music_start_with_splash?: boolean | null;
   show_profile_link: boolean | null;
   show_views_count: boolean | null;
   bg_type: 'none' | 'image' | 'video' | null;
@@ -355,6 +361,7 @@ const PROTECTED_PROFILE_KEYS = new Set<string>([
   'entry_gif_opacity',
   'entry_gif_remove_green',
   'entry_gif_chroma_tolerance',
+  'entry_music_start_with_splash',
 ]);
 
 const URL_PROFILE_KEYS = [
@@ -1194,7 +1201,7 @@ export async function fetchDiscordActivitySnapshot(
 const ENTRY_GIF_BASE_COLUMNS =
   'entry_gif_enabled, entry_gif_url, entry_gif_fade_ms, entry_gif_opacity';
 const ENTRY_GIF_SELECT_COLUMNS =
-  'entry_gif_enabled, entry_gif_url, entry_gif_fade_in_ms, entry_gif_fade_ms, entry_gif_duration_ms, entry_gif_opacity, entry_gif_remove_green, entry_gif_chroma_tolerance';
+  'entry_gif_enabled, entry_gif_url, entry_gif_fade_in_ms, entry_gif_fade_ms, entry_gif_duration_ms, entry_gif_opacity, entry_gif_remove_green, entry_gif_chroma_tolerance, entry_music_start_with_splash';
 
 function isMissingExtendedEntryGifColumnError(error: {
   code?: string;
@@ -1208,7 +1215,8 @@ function isMissingExtendedEntryGifColumnError(error: {
     (combined.includes('entry_gif_fade_in_ms') ||
       combined.includes('entry_gif_duration_ms') ||
       combined.includes('entry_gif_remove_green') ||
-      combined.includes('entry_gif_chroma_tolerance'))
+      combined.includes('entry_gif_chroma_tolerance') ||
+      combined.includes('entry_music_start_with_splash'))
   );
 }
 
@@ -1234,6 +1242,7 @@ function parseEntryGifRow(input: unknown): EntryGifCustomization {
     entry_gif_chroma_tolerance: clampEntryGifChromaTolerance(
       row.entry_gif_chroma_tolerance,
     ),
+    entry_music_start_with_splash: row.entry_music_start_with_splash === true,
   };
 }
 
@@ -1585,6 +1594,7 @@ export async function saveEntryGifCustomization(
     entry_gif_duration_ms: safePayload.entry_gif_duration_ms,
     entry_gif_remove_green: safePayload.entry_gif_remove_green,
     entry_gif_chroma_tolerance: safePayload.entry_gif_chroma_tolerance,
+    entry_music_start_with_splash: safePayload.entry_music_start_with_splash,
   };
 
   let activeFields: Record<string, unknown> = extendedEntryGifFields;
@@ -1764,7 +1774,7 @@ export async function saveEntryGifCustomization(
     error:
       isMissingSchemaObjectError(primaryRes.error) ||
       isMissingUniqueConstraintError(primaryRes.error)
-        ? `Unable to save Entry GIF settings (${formatSupabaseEntryGifError(primaryRes.error)}). Ensure public.user_customizations(profile_id) has a non-partial UNIQUE constraint and columns entry_gif_enabled, entry_gif_url, entry_gif_fade_in_ms, entry_gif_fade_ms, entry_gif_duration_ms, entry_gif_opacity, entry_gif_remove_green, entry_gif_chroma_tolerance.`
+        ? `Unable to save Entry GIF settings (${formatSupabaseEntryGifError(primaryRes.error)}). Ensure public.user_customizations(profile_id) has a non-partial UNIQUE constraint and columns entry_gif_enabled, entry_gif_url, entry_gif_fade_in_ms, entry_gif_fade_ms, entry_gif_duration_ms, entry_gif_opacity, entry_gif_remove_green, entry_gif_chroma_tolerance, entry_music_start_with_splash.`
         : formatSupabaseEntryGifError(primaryRes.error),
   };
 }
