@@ -142,6 +142,8 @@ function ProfileAvatar({
           alt={displayName}
           width={160}
           height={160}
+          maxWidth={400}
+          maxHeight={400}
           className="w-full h-full rounded-full object-cover object-center block"
           fallback={fallback}
         />
@@ -153,6 +155,8 @@ function ProfileAvatar({
           ariaHidden
           width={192}
           height={192}
+          maxWidth={400}
+          maxHeight={400}
           className="pointer-events-none select-none absolute inset-0 w-full h-full object-contain object-center scale-[1.2] origin-center block z-10"
         />
       )}

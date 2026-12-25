@@ -434,6 +434,7 @@ export function DiscordActivityCard({
               alt={activity.largeText || activity.name}
               className="w-full h-full rounded-xl object-cover"
               loading="lazy"
+              decoding="async"
             />
           ) : (
             <ActivityTypeIcon
@@ -449,6 +450,7 @@ export function DiscordActivityCard({
               title={activity.smallText || undefined}
               className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full object-cover border-2 border-[#0c0c10] bg-[#0c0c10]"
               loading="lazy"
+              decoding="async"
             />
           )}
         </div>

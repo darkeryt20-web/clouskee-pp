@@ -9,6 +9,7 @@ import {
   parseCloudinaryAsset,
 } from '../lib/cloudinaryUpload.js';
 import {sanitizeExternalUrl} from '../lib/domain';
+import {optimizeImageUrl, optimizeVideoUrl} from '../utils/mediaOptimizer';
 
 interface SmartImageProps {
   src: string | null | undefined;
@@ -18,6 +19,7 @@ interface SmartImageProps {
   width?: number;
   height?: number;
   maxWidth?: number;
+  maxHeight?: number;
   lowData?: boolean;
   priority?: boolean;
   ariaHidden?: boolean;
@@ -37,13 +39,17 @@ export function SmartImage({
   width,
   height,
   maxWidth,
+  maxHeight,
   lowData = false,
   priority = false,
   ariaHidden,
   fallback = null,
   onErrorFallback,
 }: SmartImageProps) {
-  const safeSrc = sanitizeExternalUrl(src);
+  const sanitized = sanitizeExternalUrl(src);
+  const capW = Math.min(1920, maxWidth ?? (width || 1920));
+  const capH = Math.min(1080, maxHeight ?? (height || 1080));
+  const safeSrc = sanitized ? optimizeImageUrl(sanitized, capW, capH) : null;
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
 
   useEffect(() => {
@@ -53,9 +59,15 @@ export function SmartImage({
   const cldImg = useMemo(
     () =>
       safeSrc
-        ? buildCloudinaryImage(safeSrc, {width, height, maxWidth, lowData})
+        ? buildCloudinaryImage(safeSrc, {
+            width,
+            height,
+            maxWidth: capW,
+            maxHeight: capH,
+            lowData,
+          })
         : null,
-    [safeSrc, width, height, maxWidth, lowData],
+    [safeSrc, width, height, capW, capH, lowData],
   );
 
   if (!safeSrc || failedSrc === safeSrc) {
@@ -102,6 +114,8 @@ interface SmartBackgroundVideoProps {
   src: string | null | undefined;
   videoRef: RefObject<HTMLVideoElement | null>;
   shouldPlay?: boolean;
+  maxWidth?: number;
+  maxHeight?: number;
   className?: string;
   style?: CSSProperties;
 }
@@ -116,14 +130,22 @@ export function SmartBackgroundVideo({
   src,
   videoRef,
   shouldPlay = true,
+  maxWidth = 1920,
+  maxHeight = 1080,
   className,
   style,
 }: SmartBackgroundVideoProps) {
-  const safeSrc = sanitizeExternalUrl(src);
+  const sanitized = sanitizeExternalUrl(src);
+  const capW = Math.min(1920, maxWidth);
+  const capH = Math.min(1080, maxHeight);
+  const safeSrc = sanitized ? optimizeVideoUrl(sanitized, capW, capH) : null;
 
   const cldVid = useMemo(
-    () => (safeSrc ? buildCloudinaryVideo(safeSrc) : null),
-    [safeSrc],
+    () =>
+      safeSrc
+        ? buildCloudinaryVideo(safeSrc, {maxWidth: capW, maxHeight: capH})
+        : null,
+    [safeSrc, capW, capH],
   );
 
   const videoSources: VideoSources = useMemo(() => {
@@ -179,17 +201,33 @@ export function SmartBackgroundVideo({
     return null;
   }
 
+  // Strictly defer network fetching and decoding of background video until entry completes
+  if (!shouldPlay) {
+    return (
+      <video
+        ref={videoRef}
+        loop
+        muted
+        playsInline
+        preload="none"
+        aria-hidden="true"
+        className={className}
+        style={style}
+      />
+    );
+  }
+
   if (cldVid) {
     return (
       <AdvancedVideo
         cldVid={cldVid}
         sources={videoSources}
         innerRef={videoRef}
-        autoPlay={shouldPlay}
+        autoPlay
         loop
         muted
         playsInline
-        preload={shouldPlay ? 'auto' : 'metadata'}
+        preload="auto"
         onLoadedMetadata={syncPlaybackState}
         onCanPlay={syncPlaybackState}
         className={className}
@@ -202,11 +240,11 @@ export function SmartBackgroundVideo({
     <video
       ref={videoRef}
       src={safeSrc}
-      autoPlay={shouldPlay}
+      autoPlay
       loop
       muted
       playsInline
-      preload={shouldPlay ? 'auto' : 'metadata'}
+      preload="auto"
       onLoadedMetadata={syncPlaybackState}
       onCanPlay={syncPlaybackState}
       className={className}

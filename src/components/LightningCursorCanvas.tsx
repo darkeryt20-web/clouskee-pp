@@ -298,6 +298,11 @@ export function LightningCursorCanvas({
     let height = 0;
     let dpr = 1;
     let rafId = 0;
+    let disposed = false;
+
+    const MAX_CLICK_BOLTS = 28;
+    const MAX_SPARKS = 48;
+    const MAX_SHOCKWAVES = 9;
 
     const trail: TrailPoint[] = [];
     const clickBolts: LightningBolt[] = [];
@@ -322,7 +327,7 @@ export function LightningCursorCanvas({
     };
 
     const resize = () => {
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       if (isPreview && containerRef.current) {
         const rect = containerRef.current.getBoundingClientRect();
         width = Math.max(1, Math.floor(rect.width));
@@ -402,6 +407,9 @@ export function LightningCursorCanvas({
           16,
           Math.random() < 0.8 ? 2 : 1,
         );
+        if (clickBolts.length >= MAX_CLICK_BOLTS) {
+          clickBolts.shift();
+        }
         clickBolts.push({
           ...bolt,
           createdAt: now,
@@ -411,6 +419,9 @@ export function LightningCursorCanvas({
       }
 
       // Expanding concentric shockwave rings (radar pulse + primary white flash)
+      while (shockwaves.length > MAX_SHOCKWAVES - 3) {
+        shockwaves.shift();
+      }
       shockwaves.push(
         {
           x,
@@ -440,6 +451,9 @@ export function LightningCursorCanvas({
 
       // Radial burst sparks
       for (let i = 0; i < 16; i++) {
+        if (sparks.length >= MAX_SPARKS) {
+          sparks.shift();
+        }
         const angle = Math.random() * Math.PI * 2;
         const speed = 90 + Math.random() * 190;
         sparks.push({
@@ -452,6 +466,22 @@ export function LightningCursorCanvas({
           size: 1.4 + Math.random() * 1.8,
         });
       }
+    };
+
+    let lastFrameTime = performance.now();
+    let renderFrame: FrameRequestCallback;
+
+    const ensureLoopRunning = () => {
+      if (
+        disposed ||
+        rafId !== 0 ||
+        document.hidden ||
+        document.visibilityState === 'hidden'
+      ) {
+        return;
+      }
+      lastFrameTime = performance.now();
+      rafId = window.requestAnimationFrame(renderFrame);
     };
 
     const handlePointerMove = (e: PointerEvent) => {
@@ -470,6 +500,7 @@ export function LightningCursorCanvas({
           refreshSingleMoveBolt(now, true);
         }
       }
+      ensureLoopRunning();
     };
 
     const handlePointerDown = (e: PointerEvent) => {
@@ -480,12 +511,30 @@ export function LightningCursorCanvas({
       pointer.active = true;
       pointer.lastMoveTime = now;
       spawnClickDischarge(pos.x, pos.y, now);
+      ensureLoopRunning();
     };
 
     const handlePointerLeave = () => {
       pointer.active = false;
       trail.length = 0;
       cachedMoveBolt = {mainPoints: [], forks: [], lastCrackleAt: 0};
+    };
+
+    const handleVisibilityChange = () => {
+      if (!document.hidden && document.visibilityState === 'visible') {
+        if (
+          pointer.active ||
+          trail.length > 0 ||
+          clickBolts.length > 0 ||
+          sparks.length > 0 ||
+          shockwaves.length > 0
+        ) {
+          ensureLoopRunning();
+        }
+      } else if (rafId !== 0) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
     };
 
     const previewEl = isPreview ? containerRef.current : null;
@@ -510,6 +559,8 @@ export function LightningCursorCanvas({
       );
     }
 
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
     const strokePolyline = (pts: Point[]) => {
       if (pts.length < 2) return;
       ctx.beginPath();
@@ -520,9 +571,13 @@ export function LightningCursorCanvas({
       ctx.stroke();
     };
 
-    let lastFrameTime = performance.now();
+    renderFrame = (now: number) => {
+      if (disposed) return;
+      if (document.hidden || document.visibilityState === 'hidden') {
+        rafId = 0;
+        return;
+      }
 
-    const renderFrame = (now: number) => {
       const dt = Math.min(0.05, (now - lastFrameTime) / 1000);
       lastFrameTime = now;
       const activeColor = colorRef.current || '#f43f5e';
@@ -740,13 +795,25 @@ export function LightningCursorCanvas({
         ctx.restore();
       }
 
-      rafId = window.requestAnimationFrame(renderFrame);
+      const hasActiveContent =
+        shockwaves.length > 0 ||
+        clickBolts.length > 0 ||
+        sparks.length > 0 ||
+        cachedMoveBolt.mainPoints.length > 0 ||
+        (pointer.active && idleMs < 260);
+
+      if (hasActiveContent) {
+        rafId = window.requestAnimationFrame(renderFrame);
+      } else {
+        rafId = 0;
+      }
     };
 
-    rafId = window.requestAnimationFrame(renderFrame);
-
     return () => {
-      window.cancelAnimationFrame(rafId);
+      disposed = true;
+      if (rafId !== 0) {
+        window.cancelAnimationFrame(rafId);
+      }
       if (resizeObserver) {
         resizeObserver.disconnect();
       } else {
@@ -768,6 +835,7 @@ export function LightningCursorCanvas({
           handlePointerLeave,
         );
       }
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       ctx.clearRect(0, 0, width, height);
     };
   }, [enabled, isPreview, containerRef]);

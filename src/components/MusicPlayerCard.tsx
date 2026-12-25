@@ -122,7 +122,9 @@ export function MusicPlayerCard({
         alt={titleText}
         width={160}
         height={160}
-        className={`${sizeClass} ${roundClass} object-cover shrink-0 border border-white/15 ${
+        maxWidth={400}
+        maxHeight={400}
+        className={`${sizeClass} ${roundClass} object-cover object-center shrink-0 border border-white/15 ${
           spin && isPlaying ? 'animate-[spin_9s_linear_infinite]' : ''
         }`}
         fallback={fallbackCover}

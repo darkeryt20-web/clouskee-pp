@@ -190,7 +190,7 @@ export function ChristmasSnowCanvas({
     let disposed = false;
 
     const syncDimensions = () => {
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       width = Math.max(1, window.innerWidth);
       height = Math.max(1, window.innerHeight);
       canvas.width = Math.floor(width * dpr);
@@ -224,7 +224,7 @@ export function ChristmasSnowCanvas({
 
     const tick = (now: number) => {
       if (disposed) return;
-      if (document.visibilityState === 'hidden') {
+      if (document.hidden || document.visibilityState === 'hidden') {
         rafId = 0;
         return;
       }
@@ -291,7 +291,12 @@ export function ChristmasSnowCanvas({
     };
 
     const startLoop = () => {
-      if (disposed || rafId !== 0 || document.visibilityState === 'hidden') {
+      if (
+        disposed ||
+        rafId !== 0 ||
+        document.hidden ||
+        document.visibilityState === 'hidden'
+      ) {
         return;
       }
       lastTime = performance.now();
@@ -299,7 +304,7 @@ export function ChristmasSnowCanvas({
     };
 
     const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
+      if (!document.hidden && document.visibilityState === 'visible') {
         startLoop();
       } else if (rafId !== 0) {
         window.cancelAnimationFrame(rafId);

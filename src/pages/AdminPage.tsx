@@ -22,6 +22,7 @@ import {
 import {useAuth} from '../context/AuthContext';
 import {auth} from '../lib/firebase';
 import {sanitizeExternalUrl} from '../lib/domain';
+import {optimizeImageUrl} from '../utils/mediaOptimizer';
 import {
   AdminProfileSummary,
   adminUpdateUserAccess,
@@ -450,7 +451,12 @@ export function AdminPage() {
           ) : (
             <div className="divide-y divide-purple-500/15">
               {filteredProfiles.map((user) => {
-                const safeAvatar = sanitizeExternalUrl(user.avatar_url);
+                const safeAvatar =
+                  optimizeImageUrl(
+                    sanitizeExternalUrl(user.avatar_url),
+                    400,
+                    400,
+                  ) || null;
                 const userRoles = normalizeRoles(user.custom_roles);
                 const isPremium = user.plan === 'premium';
                 const isAdmin = user.is_admin === true;
@@ -469,6 +475,8 @@ export function AdminPage() {
                           <img
                             src={safeAvatar}
                             alt={user.username}
+                            loading="lazy"
+                            decoding="async"
                             referrerPolicy="no-referrer"
                             className="w-10 h-10 rounded-full object-cover border border-purple-500/30 shrink-0"
                           />

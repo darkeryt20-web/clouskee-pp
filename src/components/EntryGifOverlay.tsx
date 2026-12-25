@@ -1,6 +1,7 @@
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {sanitizeExternalUrl} from '../lib/domain';
-import {isVideoMediaUrl} from '../lib/mediaOptimizer';
+import {isVideoMediaUrl, toOptimizedCloudinaryMp4Url} from '../lib/mediaOptimizer';
+import {optimizeImageUrl, optimizeVideoUrl} from '../utils/mediaOptimizer';
 import {
   clampEntryGifChromaTolerance,
   clampEntryGifDurationMs,
@@ -24,8 +25,22 @@ interface EntryGifOverlayProps {
   onDone: () => void;
 }
 
-const CHROMA_MAX_WIDTH = 1280;
-const CHROMA_MAX_HEIGHT = 720;
+const CHROMA_MAX_WIDTH = 640;
+const CHROMA_MAX_HEIGHT = 640;
+
+function isCloudinaryGifUrl(url: string): boolean {
+  if (!url) return false;
+  try {
+    const parsed = new URL(url);
+    return (
+      parsed.hostname === 'res.cloudinary.com' &&
+      parsed.pathname.includes('/image/upload/') &&
+      /\.gif$/i.test(parsed.pathname)
+    );
+  } catch {
+    return false;
+  }
+}
 
 function buildFreshMediaSrc(
   url: string,
@@ -122,11 +137,28 @@ export function EntryGifOverlay({
   const safeDurationMs = clampEntryGifDurationMs(durationMs);
   const safeOpacityRatio = clampEntryGifOpacity(opacity) / 100;
   const safeChromaTolerance = clampEntryGifChromaTolerance(chromaTolerance);
-  const isVideo = isVideoMediaUrl(safeBaseUrl);
+
+  const [mp4FallbackToRaw, setMp4FallbackToRaw] = useState(false);
+  const canTranscodeCloudinaryGif =
+    !mp4FallbackToRaw && isCloudinaryGifUrl(safeBaseUrl ?? '');
+  const resolvedMediaUrl = useMemo(() => {
+    if (!safeBaseUrl) return '';
+    if (canTranscodeCloudinaryGif) {
+      return toOptimizedCloudinaryMp4Url(safeBaseUrl, {
+        maxWidth: 1920,
+        stripAudio: true,
+      });
+    }
+    return isVideoMediaUrl(safeBaseUrl)
+      ? optimizeVideoUrl(safeBaseUrl, 1920, 1080)
+      : optimizeImageUrl(safeBaseUrl, 1920, 1080);
+  }, [safeBaseUrl, canTranscodeCloudinaryGif]);
+
+  const isVideo = isVideoMediaUrl(resolvedMediaUrl);
 
   const mediaSrc = useMemo(
-    () => (safeBaseUrl ? buildFreshMediaSrc(safeBaseUrl, nonce, isVideo) : ''),
-    [safeBaseUrl, nonce, isVideo],
+    () => (resolvedMediaUrl ? buildFreshMediaSrc(resolvedMediaUrl, nonce, isVideo) : ''),
+    [resolvedMediaUrl, nonce, isVideo],
   );
 
   const prefersReducedMotion =
@@ -154,6 +186,8 @@ export function EntryGifOverlay({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const processingCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const processingCtxRef = useRef<CanvasRenderingContext2D | null>(null);
   const startedFadeOutRef = useRef(false);
   const startedPlaybackRef = useRef(false);
   const rafOneRef = useRef<number | null>(null);
@@ -171,6 +205,10 @@ export function EntryGifOverlay({
   useEffect(() => {
     onPhaseChangeRef.current = onPhaseChange;
   }, [onPhaseChange]);
+
+  useEffect(() => {
+    setMp4FallbackToRaw(false);
+  }, [safeBaseUrl, nonce]);
 
   useEffect(() => {
     setCorsFallback(false);
@@ -206,6 +244,8 @@ export function EntryGifOverlay({
   const triggerFadeOut = () => {
     if (startedFadeOutRef.current) return;
     startedFadeOutRef.current = true;
+    // Cancel chroma key pixel processing immediately on exiting; display canvas retains last frame during CSS fade-out
+    stopChromaLoop();
 
     if (holdTimerRef.current !== null) {
       window.clearTimeout(holdTimerRef.current);
@@ -294,63 +334,89 @@ export function EntryGifOverlay({
     isVideo,
   ]);
 
-  // Real-time Canvas Chroma Key loop (stops immediately on unmount, fallback, or completion)
+  // Real-time Canvas Chroma Key loop (capped <= 640px, cached offscreen willReadFrequently ctx, cancels on exiting/unmount)
   useEffect(() => {
-    if (!useChromaCanvas || !mediaSrc) {
+    if (!useChromaCanvas || !mediaSrc || phase !== 'entering') {
       stopChromaLoop();
       return;
     }
 
     let cancelled = false;
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d', {willReadFrequently: true});
-    if (!ctx) {
+    const displayCanvas = canvasRef.current;
+    if (!displayCanvas) return;
+    const displayCtx = displayCanvas.getContext('2d');
+    if (!displayCtx) {
+      setCorsFallback(true);
+      return;
+    }
+
+    if (!processingCanvasRef.current) {
+      processingCanvasRef.current = document.createElement('canvas');
+      processingCtxRef.current = processingCanvasRef.current.getContext('2d', {
+        willReadFrequently: true,
+      });
+    }
+    const procCanvas = processingCanvasRef.current;
+    const procCtx = processingCtxRef.current;
+    if (!procCtx) {
       setCorsFallback(true);
       return;
     }
 
     const renderFrame = () => {
-      if (cancelled) return;
+      if (cancelled || startedFadeOutRef.current) {
+        chromaRafRef.current = null;
+        return;
+      }
 
-      const sourceEl = isVideo ? videoRef.current : imgRef.current;
-      if (sourceEl) {
-        const ready = isVideo
-          ? (sourceEl as HTMLVideoElement).readyState >= 2 &&
-            !(sourceEl as HTMLVideoElement).ended
-          : (sourceEl as HTMLImageElement).complete &&
-            (sourceEl as HTMLImageElement).naturalWidth > 0;
+      if (!document.hidden) {
+        const sourceEl = isVideo ? videoRef.current : imgRef.current;
+        if (sourceEl) {
+          const ready = isVideo
+            ? !(sourceEl as HTMLVideoElement).paused &&
+              !(sourceEl as HTMLVideoElement).ended &&
+              (sourceEl as HTMLVideoElement).readyState >= 2
+            : (sourceEl as HTMLImageElement).complete &&
+              (sourceEl as HTMLImageElement).naturalWidth > 0;
 
-        if (ready) {
-          const rawWidth = isVideo
-            ? (sourceEl as HTMLVideoElement).videoWidth
-            : (sourceEl as HTMLImageElement).naturalWidth;
-          const rawHeight = isVideo
-            ? (sourceEl as HTMLVideoElement).videoHeight
-            : (sourceEl as HTMLImageElement).naturalHeight;
-          const {width, height} = getScaledCanvasSize(rawWidth, rawHeight);
+          if (ready) {
+            const rawWidth = isVideo
+              ? (sourceEl as HTMLVideoElement).videoWidth
+              : (sourceEl as HTMLImageElement).naturalWidth;
+            const rawHeight = isVideo
+              ? (sourceEl as HTMLVideoElement).videoHeight
+              : (sourceEl as HTMLImageElement).naturalHeight;
+            const {width, height} = getScaledCanvasSize(rawWidth, rawHeight);
 
-          if (width > 0 && height > 0) {
-            if (canvas.width !== width || canvas.height !== height) {
-              canvas.width = width;
-              canvas.height = height;
-            }
+            if (width > 0 && height > 0) {
+              if (procCanvas.width !== width || procCanvas.height !== height) {
+                procCanvas.width = width;
+                procCanvas.height = height;
+              }
+              if (displayCanvas.width !== width || displayCanvas.height !== height) {
+                displayCanvas.width = width;
+                displayCanvas.height = height;
+              }
 
-            try {
-              ctx.clearRect(0, 0, width, height);
-              ctx.drawImage(sourceEl, 0, 0, width, height);
-              const frame = ctx.getImageData(0, 0, width, height);
-              applyGreenChromaKey(frame, safeChromaTolerance);
-              ctx.putImageData(frame, 0, 0);
-            } catch (err) {
-              console.warn(
-                '[EntryGifOverlay] Chroma key disabled due to CORS/canvas security restriction; falling back to standard media rendering.',
-                err,
-              );
-              cancelled = true;
-              stopChromaLoop();
-              setCorsFallback(true);
-              return;
+              try {
+                procCtx.clearRect(0, 0, width, height);
+                procCtx.drawImage(sourceEl, 0, 0, width, height);
+                const frame = procCtx.getImageData(0, 0, width, height);
+                applyGreenChromaKey(frame, safeChromaTolerance);
+                procCtx.putImageData(frame, 0, 0);
+
+                displayCtx.clearRect(0, 0, width, height);
+                displayCtx.drawImage(procCanvas, 0, 0, width, height);
+              } catch (err) {
+                console.warn(
+                  '[EntryGifOverlay] Chroma key disabled due to CORS/canvas security restriction; falling back to standard media rendering.',
+                  err,
+                );
+                cancelled = true;
+                stopChromaLoop();
+                setCorsFallback(true);
+                return;
+              }
             }
           }
         }
@@ -365,7 +431,7 @@ export function EntryGifOverlay({
       cancelled = true;
       stopChromaLoop();
     };
-  }, [useChromaCanvas, mediaSrc, isVideo, safeChromaTolerance, nonce]);
+  }, [useChromaCanvas, mediaSrc, isVideo, safeChromaTolerance, nonce, phase]);
 
   if (!mediaSrc) return null;
 
@@ -401,6 +467,11 @@ export function EntryGifOverlay({
       stopChromaLoop();
       startedPlaybackRef.current = false;
       setCorsFallback(true);
+      return;
+    }
+    if (canTranscodeCloudinaryGif) {
+      startedPlaybackRef.current = false;
+      setMp4FallbackToRaw(true);
       return;
     }
     clearTimers();

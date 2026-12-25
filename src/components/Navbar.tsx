@@ -15,9 +15,13 @@ import {useAuth} from '../context/AuthContext';
 import {auth} from '../lib/firebase';
 import {verifyAdminAccessInSupabase} from '../lib/supabase';
 import {sanitizeExternalUrl} from '../lib/domain';
+import {optimizeImageUrl} from '../utils/mediaOptimizer';
 
-const LOGO_URL =
-  'https://res.cloudinary.com/dz7jkt7gx/image/upload/v1794018458/Clous_Kee_Logo_BW_bektaf.png';
+const LOGO_URL = optimizeImageUrl(
+  'https://res.cloudinary.com/dz7jkt7gx/image/upload/v1794018458/Clous_Kee_Logo_BW_bektaf.png',
+  400,
+  400,
+);
 const DISCORD_URL = 'https://discord.gg/FDQrVXEdbK';
 
 export function Navbar() {
@@ -140,6 +144,7 @@ export function Navbar() {
             <img
               src={LOGO_URL}
               alt="Clouskee PP logo"
+              decoding="async"
               referrerPolicy="no-referrer"
               onError={() => setLogoError(true)}
               className="w-7 h-7 object-contain rounded-md transition-transform duration-200 group-hover:scale-105"
@@ -201,8 +206,10 @@ export function Navbar() {
               >
                 {safeAvatar ? (
                   <img
-                    src={safeAvatar}
+                    src={optimizeImageUrl(safeAvatar, 400, 400)}
                     alt={activeProfile.username}
+                    loading="lazy"
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     className="w-6 h-6 rounded-full object-cover"
                   />

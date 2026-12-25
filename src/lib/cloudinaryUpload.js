@@ -271,7 +271,7 @@ export function getCloudinaryVideoSources(url) {
  * Build an optimized @cloudinary/url-gen CloudinaryImage when given a Cloudinary image URL.
  *
  * @param {string | null | undefined} url
- * @param {{ width?: number, height?: number, maxWidth?: number, lowData?: boolean }} [options]
+ * @param {{ width?: number, height?: number, maxWidth?: number, maxHeight?: number, lowData?: boolean }} [options]
  */
 export function buildCloudinaryImage(url, options = {}) {
   const asset = parseCloudinaryAsset(url);
@@ -288,9 +288,15 @@ export function buildCloudinaryImage(url, options = {}) {
     .delivery(quality(options.lowData ? 'auto:eco' : 'auto'));
 
   if (options.width && options.height) {
-    img.resize(fill().width(options.width).height(options.height));
-  } else if (options.maxWidth) {
-    img.resize(limitFit().width(options.maxWidth));
+    img.resize(
+      fill()
+        .width(Math.min(1920, options.width))
+        .height(Math.min(1080, options.height)),
+    );
+  } else {
+    const capW = Math.min(1920, options.maxWidth || 1920);
+    const capH = Math.min(1080, options.maxHeight || 1080);
+    img.resize(limitFit().width(capW).height(capH));
   }
 
   return img;
@@ -300,8 +306,9 @@ export function buildCloudinaryImage(url, options = {}) {
  * Build an optimized @cloudinary/url-gen CloudinaryVideo when given a Cloudinary video URL.
  *
  * @param {string | null | undefined} url
+ * @param {{ maxWidth?: number, maxHeight?: number }} [options]
  */
-export function buildCloudinaryVideo(url) {
+export function buildCloudinaryVideo(url, options = {}) {
   const asset = parseCloudinaryAsset(url);
   if (!asset || asset.resourceType !== 'video') return null;
 
@@ -310,5 +317,11 @@ export function buildCloudinaryVideo(url) {
       ? cloudinaryClient
       : new Cloudinary({cloud: {cloudName: asset.cloudName}});
 
-  return client.video(asset.publicId).delivery(quality('auto'));
+  const capW = Math.min(1920, options.maxWidth || 1920);
+  const capH = Math.min(1080, options.maxHeight || 1080);
+
+  return client
+    .video(asset.publicId)
+    .resize(limitFit().width(capW).height(capH))
+    .delivery(quality('auto'));
 }

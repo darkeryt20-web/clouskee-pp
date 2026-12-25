@@ -24,6 +24,7 @@ import {
   ProfileRecord,
 } from '../lib/supabase';
 import {sanitizeExternalUrl} from '../lib/domain';
+import {optimizeImageUrl} from '../utils/mediaOptimizer';
 
 type TimeframeFilter = 'all' | 'month';
 type ScopeFilter = 'all' | 'creators';
@@ -98,8 +99,12 @@ function ProfileAvatar({
     setDecoFailed(false);
   }, [decoUrl]);
 
-  const safeAvatar = !imgFailed ? sanitizeExternalUrl(avatarUrl) : null;
-  const safeDeco = !decoFailed ? sanitizeExternalUrl(decoUrl) : null;
+  const safeAvatar = !imgFailed
+    ? optimizeImageUrl(sanitizeExternalUrl(avatarUrl), 400, 400) || null
+    : null;
+  const safeDeco = !decoFailed
+    ? optimizeImageUrl(sanitizeExternalUrl(decoUrl), 400, 400) || null
+    : null;
 
   return (
     <div
@@ -112,6 +117,8 @@ function ProfileAvatar({
           <img
             src={safeAvatar}
             alt={displayName}
+            loading="lazy"
+            decoding="async"
             referrerPolicy="no-referrer"
             onError={() => setImgFailed(true)}
             className="w-full h-full rounded-full object-cover object-center block"
@@ -128,6 +135,8 @@ function ProfileAvatar({
           src={safeDeco}
           alt=""
           aria-hidden="true"
+          loading="lazy"
+          decoding="async"
           referrerPolicy="no-referrer"
           onError={() => setDecoFailed(true)}
           className="pointer-events-none select-none absolute inset-0 w-full h-full object-contain object-center scale-[1.2] origin-center block z-10"

@@ -37,6 +37,7 @@ import {SnowCursorCanvas} from './SnowCursorCanvas';
 import {SmartBackgroundVideo, SmartImage} from './CloudinaryMedia';
 import {EntryGifOverlay, EntryLifecyclePhase} from './EntryGifOverlay';
 import {usePerformanceProfile} from '../hooks/usePerformanceProfile';
+import {optimizeImageUrl, optimizeVideoUrl} from '../utils/mediaOptimizer';
 
 const DEFAULT_DOCUMENT_TITLE =
   'Clouskee PP — Next-Gen Profile Pages & Secure File Hosting';
@@ -336,11 +337,23 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
   const reduceAnimations = !isPreview && perf.reduceAnimations;
   const constrainedGpu = !isPreview && perf.isConstrainedDevice;
 
-  const safeAvatar = sanitizeExternalUrl(profile.avatar_url);
-  const safeDecoration = sanitizeExternalUrl(profile.avatar_decoration_url);
-  const safeBgUrl = sanitizeExternalUrl(profile.bg_url);
+  const safeAvatar =
+    optimizeImageUrl(sanitizeExternalUrl(profile.avatar_url), 400, 400) || null;
+  const safeDecoration =
+    optimizeImageUrl(
+      sanitizeExternalUrl(profile.avatar_decoration_url),
+      400,
+      400,
+    ) || null;
+  const rawSafeBgUrl = sanitizeExternalUrl(profile.bg_url);
+  const safeBgUrl = rawSafeBgUrl
+    ? profile.bg_type === 'video'
+      ? optimizeVideoUrl(rawSafeBgUrl, 1920, 1080) || null
+      : optimizeImageUrl(rawSafeBgUrl, 1920, 1080) || null
+    : null;
   const safeMusicUrl = sanitizeExternalUrl(profile.music_url);
-  const safeMusicCover = sanitizeExternalUrl(profile.music_cover);
+  const safeMusicCover =
+    optimizeImageUrl(sanitizeExternalUrl(profile.music_cover), 400, 400) || null;
 
   const accentColor = sanitizeHexColor(
     profile.accent_color || profile.theme_color,
@@ -751,7 +764,9 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
           src={safeBgUrl}
           videoRef={videoRef}
           shouldPlay={entryPhase === 'completed'}
-          className={`${bgPositionClass} w-full h-full object-cover pointer-events-none scale-105`}
+          maxWidth={lowDataMode ? 1280 : 1920}
+          maxHeight={lowDataMode ? 720 : 1080}
+          className={`${bgPositionClass} w-full h-full object-cover object-center pointer-events-none scale-105`}
           style={{filter: bgBlur > 0 ? `blur(${bgBlur}px)` : undefined}}
         />
       )}
@@ -764,7 +779,8 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
           priority
           lowData={lowDataMode}
           maxWidth={lowDataMode ? 960 : 1920}
-          className={`${bgPositionClass} w-full h-full object-cover pointer-events-none scale-105`}
+          maxHeight={lowDataMode ? 540 : 1080}
+          className={`${bgPositionClass} w-full h-full object-cover object-center pointer-events-none scale-105`}
           style={{filter: bgBlur > 0 ? `blur(${bgBlur}px)` : undefined}}
         />
       )}
@@ -884,9 +900,11 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
                 alt={`${displayName} avatar`}
                 width={256}
                 height={256}
+                maxWidth={400}
+                maxHeight={400}
                 lowData={lowDataMode}
                 priority
-                className="relative w-20 h-20 sm:w-24 sm:h-24 rounded-full object-cover border-2 transition-transform duration-300 group-hover:scale-[1.03]"
+                className="relative w-20 h-20 sm:w-24 sm:h-24 rounded-full object-cover object-center border-2 transition-transform duration-300 group-hover:scale-[1.03]"
                 style={{borderColor: `${accentColor}88`}}
                 fallback={
                   <div
@@ -906,8 +924,9 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
                   src={safeDecoration}
                   alt=""
                   ariaHidden
+                  maxWidth={400}
+                  maxHeight={400}
                   lowData={lowDataMode}
-                  priority
                   className="pointer-events-none select-none absolute inset-0 w-24 h-24 sm:w-28 sm:h-28 object-contain"
                 />
               )}

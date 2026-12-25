@@ -195,7 +195,7 @@ export function SnowCursorCanvas({
     if (!ctx) return;
 
     const sprites = createSnowCursorSprites();
-    const maxFlakes = isPreview ? 95 : 170;
+    const maxFlakes = isPreview ? 80 : 120;
     const maxFrostRings = isPreview ? 4 : 6;
 
     let width = 0;
@@ -213,7 +213,7 @@ export function SnowCursorCanvas({
     const frostRings: FrostRing[] = [];
 
     const resize = () => {
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       if (isPreview && containerRef?.current) {
         const rect = containerRef.current.getBoundingClientRect();
         width = Math.max(1, Math.floor(rect.width));
@@ -263,7 +263,7 @@ export function SnowCursorCanvas({
 
     const renderFrame = (now: number) => {
       if (disposed) return;
-      if (document.visibilityState === 'hidden') {
+      if (document.hidden || document.visibilityState === 'hidden') {
         rafId = 0;
         return;
       }
@@ -394,7 +394,12 @@ export function SnowCursorCanvas({
     };
 
     const ensureLoopRunning = () => {
-      if (disposed || rafId !== 0 || document.visibilityState === 'hidden') {
+      if (
+        disposed ||
+        rafId !== 0 ||
+        document.hidden ||
+        document.visibilityState === 'hidden'
+      ) {
         return;
       }
       lastFrameTime = performance.now();
@@ -543,7 +548,7 @@ export function SnowCursorCanvas({
     };
 
     const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
+      if (!document.hidden && document.visibilityState === 'visible') {
         if (flakes.length > 0 || frostRings.length > 0) {
           ensureLoopRunning();
         }

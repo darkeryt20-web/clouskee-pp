@@ -104,6 +104,11 @@ import {
   optimizeMediaFile,
   toOptimizedCloudinaryMp4Url,
 } from '../lib/mediaOptimizer';
+import {
+  compressImageToWebp1080p,
+  optimizeImageUrl,
+  optimizeVideoUrl,
+} from '../utils/mediaOptimizer';
 import {sanitizeExternalUrl} from '../lib/domain';
 import {SmartImage} from '../components/CloudinaryMedia';
 import {EntryGifOverlay} from '../components/EntryGifOverlay';
@@ -1065,16 +1070,21 @@ export function DashboardPage() {
         entry_gif: 'clouskee/entry-gifs',
       };
 
-      const shouldOptimize =
+      const shouldOptimizeVideoOrGif =
         (target === 'entry_gif' || target === 'bg') && mediaInfo.isSupported;
+      const shouldCompressPhoto =
+        target === 'avatar' ||
+        target === 'cover' ||
+        (target === 'bg' && !mediaInfo.isSupported);
 
       let fileToUpload: File = file;
       let optimizedWithFfmpeg = false;
+      let compressedImageToWebp = false;
       let convertedToMp4 = false;
       let originalBytes = file.size;
       let outputBytes = file.size;
 
-      if (shouldOptimize) {
+      if (shouldOptimizeVideoOrGif) {
         const result = await optimizeMediaFile(file, {
           mode: target === 'entry_gif' ? 'entry_splash' : 'background',
           stripAudio: true,
@@ -1090,6 +1100,16 @@ export function DashboardPage() {
         convertedToMp4 = result.convertedToMp4;
         originalBytes = result.originalSize;
         outputBytes = result.outputSize;
+      } else if (shouldCompressPhoto) {
+        setUploadStatus('Optimizing image (1080p WebP)...');
+        fileToUpload = await compressImageToWebp1080p(file, {
+          maxW: 1920,
+          maxH: 1080,
+          quality: 0.82,
+        });
+        compressedImageToWebp =
+          fileToUpload !== file && fileToUpload.size < originalBytes;
+        outputBytes = fileToUpload.size;
       }
 
       setUploadStatus('Uploading...');
@@ -1122,7 +1142,7 @@ export function DashboardPage() {
       }
 
       // If client-side ffmpeg.wasm was skipped/unavailable, deliver via Cloudinary optimized H.264 MP4
-      if (shouldOptimize && !optimizedWithFfmpeg) {
+      if (shouldOptimizeVideoOrGif && !optimizedWithFfmpeg) {
         secureUrl = toOptimizedCloudinaryMp4Url(secureUrl, {
           maxWidth: target === 'entry_gif' ? 1280 : 1920,
           stripAudio: true,
@@ -1133,7 +1153,10 @@ export function DashboardPage() {
       const formatSizeMb = (bytes: number) =>
         `${(bytes / (1024 * 1024)).toFixed(bytes < 1024 * 1024 ? 2 : 1)} MB`;
       const optimizationNote =
-        shouldOptimize && optimizedWithFfmpeg && outputBytes < originalBytes
+        (shouldOptimizeVideoOrGif &&
+          optimizedWithFfmpeg &&
+          outputBytes < originalBytes) ||
+        (compressedImageToWebp && outputBytes < originalBytes)
           ? ` (${formatSizeMb(originalBytes)} → ${formatSizeMb(outputBytes)})`
           : '';
 
@@ -1223,9 +1246,11 @@ export function DashboardPage() {
         };
       }
       setSaveMessage(
-        shouldOptimize
+        shouldOptimizeVideoOrGif
           ? `Optimized MP4 uploaded & synced${optimizationNote}.`
-          : 'Media uploaded & synced to your profile.',
+          : compressedImageToWebp
+            ? `Compressed WebP uploaded & synced${optimizationNote}.`
+            : 'Media uploaded & synced to your profile.',
       );
     } catch (err: unknown) {
       setErrorMessage(
@@ -1284,7 +1309,12 @@ export function DashboardPage() {
     setUploadingLinkIconIdx(idx);
     setLinkIconProgress(0);
     try {
-      const uploaded = await uploadToCloudinary(file, {
+      const compressedIcon = await compressImageToWebp1080p(file, {
+        maxW: 400,
+        maxH: 400,
+        quality: 0.82,
+      });
+      const uploaded = await uploadToCloudinary(compressedIcon, {
         folder: 'clouskee/icons',
         onProgress: (pct) => setLinkIconProgress(pct),
       });
@@ -2338,7 +2368,11 @@ export function DashboardPage() {
                               {sanitizeExternalUrl(entryGifUrl) ? (
                                 isVideoMediaUrl(entryGifUrl) ? (
                                   <video
-                                    src={sanitizeExternalUrl(entryGifUrl)!}
+                                    src={optimizeVideoUrl(
+                                      sanitizeExternalUrl(entryGifUrl),
+                                      400,
+                                      400,
+                                    )}
                                     autoPlay
                                     muted
                                     loop
@@ -2348,8 +2382,14 @@ export function DashboardPage() {
                                   />
                                 ) : (
                                   <img
-                                    src={sanitizeExternalUrl(entryGifUrl)!}
+                                    src={optimizeImageUrl(
+                                      sanitizeExternalUrl(entryGifUrl),
+                                      400,
+                                      400,
+                                    )}
                                     alt="Entry splash thumbnail"
+                                    loading="lazy"
+                                    decoding="async"
                                     referrerPolicy="no-referrer"
                                     className="w-10 h-10 rounded-lg object-cover border border-purple-500/30 shrink-0"
                                   />
