@@ -166,48 +166,72 @@ export const DEFAULT_ENTRY_GIF_CUSTOMIZATION: EntryGifCustomization = {
   entry_music_start_with_splash: false,
 };
 
+function coerceFiniteEntryNumber(
+  value: unknown,
+  fallback: number,
+  min: number,
+  max: number,
+): number {
+  let numeric: number;
+  if (typeof value === 'number') {
+    numeric = value;
+  } else if (typeof value === 'string') {
+    const trimmed = value.trim();
+    numeric = trimmed === '' ? Number.NaN : Number(trimmed);
+  } else {
+    numeric = Number.NaN;
+  }
+
+  if (!Number.isFinite(numeric)) {
+    return fallback;
+  }
+
+  const clamped = Math.min(max, Math.max(min, Math.round(numeric)));
+  return Number.isFinite(clamped) ? clamped : fallback;
+}
+
 export function clampEntryGifFadeInMs(value: unknown): number {
-  const numeric = typeof value === 'number' ? value : Number(value);
-  if (!Number.isFinite(numeric)) return ENTRY_GIF_FADE_IN_DEFAULT_MS;
-  return Math.min(
+  return coerceFiniteEntryNumber(
+    value,
+    ENTRY_GIF_FADE_IN_DEFAULT_MS,
+    ENTRY_GIF_FADE_IN_MIN_MS,
     ENTRY_GIF_FADE_IN_MAX_MS,
-    Math.max(ENTRY_GIF_FADE_IN_MIN_MS, Math.round(numeric)),
   );
 }
 
 export function clampEntryGifFadeMs(value: unknown): number {
-  const numeric = typeof value === 'number' ? value : Number(value);
-  if (!Number.isFinite(numeric)) return ENTRY_GIF_FADE_DEFAULT_MS;
-  return Math.min(
+  return coerceFiniteEntryNumber(
+    value,
+    ENTRY_GIF_FADE_DEFAULT_MS,
+    ENTRY_GIF_FADE_MIN_MS,
     ENTRY_GIF_FADE_MAX_MS,
-    Math.max(ENTRY_GIF_FADE_MIN_MS, Math.round(numeric)),
   );
 }
 
 export function clampEntryGifDurationMs(value: unknown): number {
-  const numeric = typeof value === 'number' ? value : Number(value);
-  if (!Number.isFinite(numeric)) return ENTRY_GIF_DURATION_DEFAULT_MS;
-  return Math.min(
+  return coerceFiniteEntryNumber(
+    value,
+    ENTRY_GIF_DURATION_DEFAULT_MS,
+    ENTRY_GIF_DURATION_MIN_MS,
     ENTRY_GIF_DURATION_MAX_MS,
-    Math.max(ENTRY_GIF_DURATION_MIN_MS, Math.round(numeric)),
   );
 }
 
 export function clampEntryGifOpacity(value: unknown): number {
-  const numeric = typeof value === 'number' ? value : Number(value);
-  if (!Number.isFinite(numeric)) return ENTRY_GIF_OPACITY_DEFAULT;
-  return Math.min(
+  return coerceFiniteEntryNumber(
+    value,
+    ENTRY_GIF_OPACITY_DEFAULT,
+    ENTRY_GIF_OPACITY_MIN,
     ENTRY_GIF_OPACITY_MAX,
-    Math.max(ENTRY_GIF_OPACITY_MIN, Math.round(numeric)),
   );
 }
 
 export function clampEntryGifChromaTolerance(value: unknown): number {
-  const numeric = typeof value === 'number' ? value : Number(value);
-  if (!Number.isFinite(numeric)) return ENTRY_GIF_CHROMA_TOLERANCE_DEFAULT;
-  return Math.min(
+  return coerceFiniteEntryNumber(
+    value,
+    ENTRY_GIF_CHROMA_TOLERANCE_DEFAULT,
+    ENTRY_GIF_CHROMA_TOLERANCE_MIN,
     ENTRY_GIF_CHROMA_TOLERANCE_MAX,
-    Math.max(ENTRY_GIF_CHROMA_TOLERANCE_MIN, Math.round(numeric)),
   );
 }
 
@@ -1198,26 +1222,89 @@ export async function fetchDiscordActivitySnapshot(
   };
 }
 
-const ENTRY_GIF_BASE_COLUMNS =
-  'entry_gif_enabled, entry_gif_url, entry_gif_fade_ms, entry_gif_opacity';
-const ENTRY_GIF_SELECT_COLUMNS =
-  'entry_gif_enabled, entry_gif_url, entry_gif_fade_in_ms, entry_gif_fade_ms, entry_gif_duration_ms, entry_gif_opacity, entry_gif_remove_green, entry_gif_chroma_tolerance, entry_music_start_with_splash';
+const ENTRY_GIF_BASE_COLUMN_LIST = [
+  'entry_gif_enabled',
+  'entry_gif_url',
+  'entry_gif_fade_ms',
+  'entry_gif_opacity',
+] as const;
 
-function isMissingExtendedEntryGifColumnError(error: {
+const ENTRY_GIF_EXTENDED_ONLY_COLUMN_SET = new Set<string>([
+  'entry_gif_fade_in_ms',
+  'entry_gif_duration_ms',
+  'entry_gif_remove_green',
+  'entry_gif_chroma_tolerance',
+  'entry_music_start_with_splash',
+]);
+
+const ENTRY_GIF_SELECT_COLUMN_LIST = [
+  'entry_gif_enabled',
+  'entry_gif_url',
+  'entry_gif_fade_in_ms',
+  'entry_gif_fade_ms',
+  'entry_gif_duration_ms',
+  'entry_gif_opacity',
+  'entry_gif_remove_green',
+  'entry_gif_chroma_tolerance',
+  'entry_music_start_with_splash',
+] as const;
+
+function dedupeSelectColumns(cols: readonly string[] | string): string {
+  const list =
+    typeof cols === 'string'
+      ? cols
+          .split(',')
+          .map((part) => part.trim())
+          .filter(Boolean)
+      : cols;
+  return Array.from(new Set(list.map((col) => col.trim()).filter(Boolean))).join(
+    ', ',
+  );
+}
+
+function isMissingColumnError(error: {
+  code?: string;
+  message?: string;
+}): boolean {
+  const code = error.code ?? '';
+  const msg = (error.message ?? '').toLowerCase();
+  return (
+    code === '42703' ||
+    code === 'PGRST204' ||
+    (msg.includes('column') && msg.includes('does not exist')) ||
+    msg.includes('could not find the')
+  );
+}
+
+function extractMissingColumnName(error: {
+  message?: string;
+  details?: string | null;
+  hint?: string | null;
+}): string | null {
+  const text = `${error.message ?? ''} ${error.details ?? ''} ${error.hint ?? ''}`;
+  const pgMatch = text.match(
+    /column\s+(?:[a-z0-9_"]+\.)?"?([a-z0-9_]+)"?\s+(?:of\s+relation\s+"?[^"]+"?\s+)?does\s+not\s+exist/i,
+  );
+  if (pgMatch?.[1]) return pgMatch[1];
+
+  const pgrstMatch = text.match(/could\s+not\s+find\s+the\s+'([a-z0-9_]+)'\s+column/i);
+  if (pgrstMatch?.[1]) return pgrstMatch[1];
+
+  return null;
+}
+
+function formatMissingColumnError(error: {
   code?: string;
   message?: string;
   details?: string | null;
-}): boolean {
-  const code = error.code ?? '';
-  const combined = `${error.message ?? ''} ${error.details ?? ''}`.toLowerCase();
-  return (
-    (code === '42703' || code === 'PGRST204') &&
-    (combined.includes('entry_gif_fade_in_ms') ||
-      combined.includes('entry_gif_duration_ms') ||
-      combined.includes('entry_gif_remove_green') ||
-      combined.includes('entry_gif_chroma_tolerance') ||
-      combined.includes('entry_music_start_with_splash'))
-  );
+  hint?: string | null;
+}): string {
+  const missingColumn = extractMissingColumnName(error);
+  const details = formatSupabaseEntryGifError(error);
+  if (missingColumn) {
+    return `Missing database column "${missingColumn}" on user_customizations (${details}).`;
+  }
+  return `Missing database column on user_customizations (${details}).`;
 }
 
 function parseEntryGifRow(input: unknown): EntryGifCustomization {
@@ -1277,6 +1364,39 @@ function logSupabaseEntryGifError(
     message: error.message ?? null,
     details: error.details ?? null,
     hint: error.hint ?? null,
+    error,
+  });
+}
+
+function stripUndefinedKeys<T extends Record<string, unknown>>(
+  payload: T,
+): Record<string, unknown> {
+  const cleaned: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(payload)) {
+    if (value === undefined) continue;
+    if (typeof value === 'number' && !Number.isFinite(value)) continue;
+    cleaned[key] = value;
+  }
+  return cleaned;
+}
+
+function logEntryGifPayloadSchema(
+  operation: string,
+  payload: Record<string, unknown>,
+) {
+  const fieldTypes: Record<string, string> = {};
+  for (const [key, value] of Object.entries(payload)) {
+    if (value === null) {
+      fieldTypes[key] = 'null';
+    } else if (typeof value === 'number') {
+      fieldTypes[key] = Number.isFinite(value) ? 'number' : 'number(NaN)';
+    } else {
+      fieldTypes[key] = typeof value;
+    }
+  }
+  console.info(`[user_customizations] ${operation} payload`, {
+    keys: Object.keys(payload),
+    types: fieldTypes,
   });
 }
 
@@ -1357,35 +1477,57 @@ export async function fetchEntryGifCustomization(
   const queryByColumn = async (
     column: 'profile_id' | 'discord_id',
     value: string,
-    selectColumns: string,
+    cols: readonly string[],
   ) => {
-    if (!supabase) {
+    const cleanValue = normalizeNonEmptyId(value);
+    if (!supabase || !cleanValue) {
       return {data: null, error: null};
     }
+    const selectString = dedupeSelectColumns(cols);
     return supabase
       .from('user_customizations')
-      .select(selectColumns)
-      .eq(column, value)
+      .select(selectString)
+      .eq(column, cleanValue)
       .limit(1);
   };
 
+  const fetchWithOptionalColumnFallback = async (
+    column: 'profile_id' | 'discord_id',
+    value: string,
+  ) => {
+    let activeCols: string[] = Array.from(new Set(ENTRY_GIF_SELECT_COLUMN_LIST));
+    let res = await queryByColumn(column, value, activeCols);
+
+    // If an optional extended column hasn't been added yet, drop only that missing column and retry
+    for (let attempt = 0; attempt < 5; attempt++) {
+      if (!res.error || !isMissingColumnError(res.error)) break;
+      const missingCol = extractMissingColumnName(res.error);
+      if (
+        !missingCol ||
+        !ENTRY_GIF_EXTENDED_ONLY_COLUMN_SET.has(missingCol) ||
+        !activeCols.includes(missingCol)
+      ) {
+        break;
+      }
+      logSupabaseEntryGifError(
+        `fetch optional column "${missingCol}" missing (retrying without it)`,
+        res.error,
+      );
+      activeCols = Array.from(
+        new Set(activeCols.filter((col) => col !== missingCol)),
+      );
+      if (activeCols.length === 0) break;
+      res = await queryByColumn(column, value, activeCols);
+    }
+
+    return res;
+  };
+
   if (cleanProfileId) {
-    let {data, error} = await queryByColumn(
+    const {data, error} = await fetchWithOptionalColumnFallback(
       'profile_id',
       cleanProfileId,
-      ENTRY_GIF_SELECT_COLUMNS,
     );
-
-    if (error && isMissingExtendedEntryGifColumnError(error)) {
-      console.warn(
-        '[user_customizations] Missing entry_gif_fade_in_ms/entry_gif_duration_ms columns; reading base Entry GIF fields.',
-      );
-      ({data, error} = await queryByColumn(
-        'profile_id',
-        cleanProfileId,
-        ENTRY_GIF_BASE_COLUMNS,
-      ));
-    }
 
     if (!error) {
       const row = Array.isArray(data) ? data[0] : data;
@@ -1401,18 +1543,10 @@ export async function fetchEntryGifCustomization(
     logSupabaseEntryGifError('fetch by profile_id', error);
 
     if (isProfileIdColumnMissingError(error) && cleanDiscordId) {
-      let retry = await queryByColumn(
+      const retry = await fetchWithOptionalColumnFallback(
         'discord_id',
         cleanDiscordId,
-        ENTRY_GIF_SELECT_COLUMNS,
       );
-      if (retry.error && isMissingExtendedEntryGifColumnError(retry.error)) {
-        retry = await queryByColumn(
-          'discord_id',
-          cleanDiscordId,
-          ENTRY_GIF_BASE_COLUMNS,
-        );
-      }
 
       if (!retry.error) {
         const retryRow = Array.isArray(retry.data) ? retry.data[0] : retry.data;
@@ -1429,7 +1563,9 @@ export async function fetchEntryGifCustomization(
         data: {...DEFAULT_ENTRY_GIF_CUSTOMIZATION},
         found: false,
         schemaMissing: isMissingSchemaObjectError(retry.error),
-        error: formatSupabaseEntryGifError(retry.error),
+        error: isMissingColumnError(retry.error)
+          ? formatMissingColumnError(retry.error)
+          : formatSupabaseEntryGifError(retry.error),
       };
     }
 
@@ -1437,27 +1573,17 @@ export async function fetchEntryGifCustomization(
       data: {...DEFAULT_ENTRY_GIF_CUSTOMIZATION},
       found: false,
       schemaMissing: isMissingSchemaObjectError(error),
-      error: formatSupabaseEntryGifError(error),
+      error: isMissingColumnError(error)
+        ? formatMissingColumnError(error)
+        : formatSupabaseEntryGifError(error),
     };
   }
 
   if (cleanDiscordId) {
-    let {data, error} = await queryByColumn(
+    const {data, error} = await fetchWithOptionalColumnFallback(
       'discord_id',
       cleanDiscordId,
-      ENTRY_GIF_SELECT_COLUMNS,
     );
-
-    if (error && isMissingExtendedEntryGifColumnError(error)) {
-      console.warn(
-        '[user_customizations] Missing entry_gif_fade_in_ms/entry_gif_duration_ms columns; reading base Entry GIF fields.',
-      );
-      ({data, error} = await queryByColumn(
-        'discord_id',
-        cleanDiscordId,
-        ENTRY_GIF_BASE_COLUMNS,
-      ));
-    }
 
     if (error) {
       logSupabaseEntryGifError('fetch by discord_id', error);
@@ -1465,7 +1591,9 @@ export async function fetchEntryGifCustomization(
         data: {...DEFAULT_ENTRY_GIF_CUSTOMIZATION},
         found: false,
         schemaMissing: isMissingSchemaObjectError(error),
-        error: formatSupabaseEntryGifError(error),
+        error: isMissingColumnError(error)
+          ? formatMissingColumnError(error)
+          : formatSupabaseEntryGifError(error),
       };
     }
 
@@ -1581,30 +1709,49 @@ export async function saveEntryGifCustomization(
     };
   }
 
-  // Strict Entry GIF fields only (never default/mock URLs)
-  const baseEntryGifFields = {
-    entry_gif_enabled: safePayload.entry_gif_enabled,
-    entry_gif_url: safePayload.entry_gif_url,
-    entry_gif_fade_ms: safePayload.entry_gif_fade_ms,
-    entry_gif_opacity: safePayload.entry_gif_opacity,
-  };
-  const extendedEntryGifFields = {
+  // Strict Entry GIF fields only (never default/mock URLs), numeric values strictly coerced
+  const baseEntryGifFields = stripUndefinedKeys({
+    entry_gif_enabled: Boolean(safePayload.entry_gif_enabled),
+    entry_gif_url: safePayload.entry_gif_url ?? null,
+    entry_gif_fade_ms: clampEntryGifFadeMs(safePayload.entry_gif_fade_ms),
+    entry_gif_opacity: clampEntryGifOpacity(safePayload.entry_gif_opacity),
+  });
+  const extendedEntryGifFields = stripUndefinedKeys({
     ...baseEntryGifFields,
-    entry_gif_fade_in_ms: safePayload.entry_gif_fade_in_ms,
-    entry_gif_duration_ms: safePayload.entry_gif_duration_ms,
-    entry_gif_remove_green: safePayload.entry_gif_remove_green,
-    entry_gif_chroma_tolerance: safePayload.entry_gif_chroma_tolerance,
-    entry_music_start_with_splash: safePayload.entry_music_start_with_splash,
-  };
+    entry_gif_fade_in_ms: clampEntryGifFadeInMs(
+      safePayload.entry_gif_fade_in_ms,
+    ),
+    entry_gif_duration_ms: clampEntryGifDurationMs(
+      safePayload.entry_gif_duration_ms,
+    ),
+    entry_gif_remove_green: Boolean(safePayload.entry_gif_remove_green),
+    entry_gif_chroma_tolerance: clampEntryGifChromaTolerance(
+      safePayload.entry_gif_chroma_tolerance,
+    ),
+    entry_music_start_with_splash: Boolean(
+      safePayload.entry_music_start_with_splash,
+    ),
+  });
 
   let activeFields: Record<string, unknown> = extendedEntryGifFields;
-  let activeSelectColumns = ENTRY_GIF_SELECT_COLUMNS;
+  let activeSelectColumns = dedupeSelectColumns(ENTRY_GIF_SELECT_COLUMN_LIST);
 
-  // Primary upsert keyed strictly by verified non-null profile_id
-  let primaryPayload = {
+  // Guard non-empty profile_id and strip undefined keys before calling upsert
+  let primaryPayload = stripUndefinedKeys({
     profile_id: verifiedProfileId,
     ...activeFields,
-  };
+  });
+  if (!normalizeNonEmptyId(primaryPayload.profile_id)) {
+    console.error(
+      '[user_customizations] Aborted upsert: profile_id missing after sanitization.',
+    );
+    return {
+      data: null,
+      error: 'Cannot save Entry GIF settings: missing valid profile_id.',
+    };
+  }
+
+  logEntryGifPayloadSchema('upsert (onConflict: profile_id)', primaryPayload);
 
   let primaryRes = await supabase
     .from('user_customizations')
@@ -1612,23 +1759,59 @@ export async function saveEntryGifCustomization(
     .select(activeSelectColumns)
     .single();
 
-  if (
-    primaryRes.error &&
-    isMissingExtendedEntryGifColumnError(primaryRes.error)
-  ) {
-    console.warn(
-      '[user_customizations] Missing entry_gif_fade_in_ms/entry_gif_duration_ms columns; retrying upsert with base Entry GIF fields.',
+  // If an extended column is missing in DB (`42703`/`PGRST204`), only fall back silently if
+  // that column is still at its default value; if the user actively customized it (or a core column
+  // is missing), surface the exact missing column name in the UI error toast.
+  for (let attempt = 0; attempt < 5; attempt++) {
+    if (!primaryRes.error || !isMissingColumnError(primaryRes.error)) break;
+    const missingCol = extractMissingColumnName(primaryRes.error);
+    const isOptionalExtended = Boolean(
+      missingCol && ENTRY_GIF_EXTENDED_ONLY_COLUMN_SET.has(missingCol),
     );
-    activeFields = baseEntryGifFields;
-    activeSelectColumns = ENTRY_GIF_BASE_COLUMNS;
-    primaryPayload = {
+    if (!missingCol || !isOptionalExtended) break;
+
+    const attemptedValue = activeFields[missingCol];
+    const defaultValue =
+      DEFAULT_ENTRY_GIF_CUSTOMIZATION[
+        missingCol as keyof EntryGifCustomization
+      ];
+    if (attemptedValue !== defaultValue) {
+      // User explicitly modified a setting whose DB column does not exist yet — surface exact column name!
+      break;
+    }
+
+    logSupabaseEntryGifError(
+      `upsert missing optional default column "${missingCol}" (retrying without it)`,
+      primaryRes.error,
+    );
+
+    const nextFields = {...activeFields};
+    delete nextFields[missingCol];
+    activeFields = stripUndefinedKeys(nextFields);
+    activeSelectColumns = dedupeSelectColumns(
+      activeSelectColumns
+        .split(',')
+        .map((c) => c.trim())
+        .filter((c) => c && c !== missingCol),
+    );
+    primaryPayload = stripUndefinedKeys({
       profile_id: verifiedProfileId,
       ...activeFields,
-    };
+    });
+    if (!normalizeNonEmptyId(primaryPayload.profile_id)) {
+      return {
+        data: null,
+        error: 'Cannot save Entry GIF settings: missing valid profile_id.',
+      };
+    }
+    logEntryGifPayloadSchema(
+      `upsert retry without "${missingCol}" (onConflict: profile_id)`,
+      primaryPayload,
+    );
     primaryRes = await supabase
       .from('user_customizations')
       .upsert(primaryPayload, {onConflict: 'profile_id'})
-      .select(activeSelectColumns)
+      .select(activeSelectColumns || dedupeSelectColumns(ENTRY_GIF_BASE_COLUMN_LIST))
       .single();
   }
 
@@ -1640,6 +1823,13 @@ export async function saveEntryGifCustomization(
 
   // Always log full Supabase error details rather than silently swallowing
   logSupabaseEntryGifError('upsert (onConflict: profile_id)', primaryRes.error);
+
+  if (isMissingColumnError(primaryRes.error) && !isProfileIdColumnMissingError(primaryRes.error)) {
+    return {
+      data: null,
+      error: formatMissingColumnError(primaryRes.error),
+    };
+  }
 
   // Fallback A: When 42P10 occurs (missing non-partial UNIQUE constraint on profile_id),
   // explicitly log code & message and fall back to duplicate-safe select -> update/insert by profile_id
@@ -1660,9 +1850,14 @@ export async function saveEntryGifCustomization(
     if (!existing.error) {
       const hasRow = Array.isArray(existing.data) && existing.data.length > 0;
       if (hasRow) {
+        const cleanUpdateFields = stripUndefinedKeys(activeFields);
+        logEntryGifPayloadSchema(
+          'fallback update by profile_id',
+          cleanUpdateFields,
+        );
         const updateRes = await supabase
           .from('user_customizations')
-          .update(activeFields)
+          .update(cleanUpdateFields)
           .eq('profile_id', verifiedProfileId)
           .select(activeSelectColumns)
           .limit(1);
@@ -1679,10 +1874,16 @@ export async function saveEntryGifCustomization(
           );
           return {
             data: null,
-            error: formatSupabaseEntryGifError(updateRes.error),
+            error: isMissingColumnError(updateRes.error)
+              ? formatMissingColumnError(updateRes.error)
+              : formatSupabaseEntryGifError(updateRes.error),
           };
         }
       } else {
+        logEntryGifPayloadSchema(
+          'fallback insert by profile_id',
+          primaryPayload,
+        );
         const insertRes = await supabase
           .from('user_customizations')
           .insert(primaryPayload)
@@ -1702,13 +1903,18 @@ export async function saveEntryGifCustomization(
 
         // If discord_id is NOT NULL on insert and we have a verified discord_id, retry insert once with both keys
         if (isDiscordIdNotNullError(insertRes.error) && verifiedDiscordId) {
+          const insertBothPayload = stripUndefinedKeys({
+            profile_id: verifiedProfileId,
+            discord_id: verifiedDiscordId,
+            ...activeFields,
+          });
+          logEntryGifPayloadSchema(
+            'fallback insert (profile_id + discord_id)',
+            insertBothPayload,
+          );
           const insertBothRes = await supabase
             .from('user_customizations')
-            .insert({
-              profile_id: verifiedProfileId,
-              discord_id: verifiedDiscordId,
-              ...activeFields,
-            })
+            .insert(insertBothPayload)
             .select(activeSelectColumns)
             .single();
 
@@ -1723,13 +1929,17 @@ export async function saveEntryGifCustomization(
           );
           return {
             data: null,
-            error: formatSupabaseEntryGifError(insertBothRes.error),
+            error: isMissingColumnError(insertBothRes.error)
+              ? formatMissingColumnError(insertBothRes.error)
+              : formatSupabaseEntryGifError(insertBothRes.error),
           };
         }
 
         return {
           data: null,
-          error: formatSupabaseEntryGifError(insertRes.error),
+          error: isMissingColumnError(insertRes.error)
+            ? formatMissingColumnError(insertRes.error)
+            : formatSupabaseEntryGifError(insertRes.error),
         };
       }
     } else {
@@ -1743,13 +1953,17 @@ export async function saveEntryGifCustomization(
     (isProfileIdColumnMissingError(primaryRes.error) ||
       isDiscordIdNotNullError(primaryRes.error))
   ) {
-    const discordPayload = isProfileIdColumnMissingError(primaryRes.error)
-      ? {discord_id: verifiedDiscordId, ...activeFields}
-      : {
-          profile_id: verifiedProfileId,
-          discord_id: verifiedDiscordId,
-          ...activeFields,
-        };
+    const discordPayload = stripUndefinedKeys(
+      isProfileIdColumnMissingError(primaryRes.error)
+        ? {discord_id: verifiedDiscordId, ...activeFields}
+        : {
+            profile_id: verifiedProfileId,
+            discord_id: verifiedDiscordId,
+            ...activeFields,
+          },
+    );
+
+    logEntryGifPayloadSchema('upsert (onConflict: discord_id)', discordPayload);
 
     const discordRes = await supabase
       .from('user_customizations')
@@ -1767,6 +1981,19 @@ export async function saveEntryGifCustomization(
       'upsert (onConflict: discord_id)',
       discordRes.error,
     );
+    if (isMissingColumnError(discordRes.error)) {
+      return {
+        data: null,
+        error: formatMissingColumnError(discordRes.error),
+      };
+    }
+  }
+
+  if (isMissingColumnError(primaryRes.error)) {
+    return {
+      data: null,
+      error: formatMissingColumnError(primaryRes.error),
+    };
   }
 
   return {
@@ -1774,7 +2001,7 @@ export async function saveEntryGifCustomization(
     error:
       isMissingSchemaObjectError(primaryRes.error) ||
       isMissingUniqueConstraintError(primaryRes.error)
-        ? `Unable to save Entry GIF settings (${formatSupabaseEntryGifError(primaryRes.error)}). Ensure public.user_customizations(profile_id) has a non-partial UNIQUE constraint and columns entry_gif_enabled, entry_gif_url, entry_gif_fade_in_ms, entry_gif_fade_ms, entry_gif_duration_ms, entry_gif_opacity, entry_gif_remove_green, entry_gif_chroma_tolerance, entry_music_start_with_splash.`
+        ? `Unable to save Entry GIF settings (${formatSupabaseEntryGifError(primaryRes.error)}). Ensure public.user_customizations(profile_id) has a non-partial UNIQUE constraint and required Entry GIF columns.`
         : formatSupabaseEntryGifError(primaryRes.error),
   };
 }

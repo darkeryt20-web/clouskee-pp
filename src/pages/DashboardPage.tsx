@@ -478,6 +478,9 @@ export function DashboardPage() {
     fetchEntryGifCustomization(activeProfile.id, activeProfile.discord_id).then(
       (res) => {
         if (cancelled) return;
+        if (res.error) {
+          setErrorMessage(res.error);
+        }
         const nextEnabled = res.data.entry_gif_enabled === true;
         const nextUrl = res.data.entry_gif_url ?? '';
         const nextFadeInMs = clampEntryGifFadeInMs(
