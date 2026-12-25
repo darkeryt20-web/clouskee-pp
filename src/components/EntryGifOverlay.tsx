@@ -1,16 +1,26 @@
-import {useEffect, useMemo, useRef, useState} from 'react';
+import {
+  forwardRef,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {sanitizeExternalUrl} from '../lib/domain';
 import {isVideoMediaUrl, toOptimizedCloudinaryMp4Url} from '../lib/mediaOptimizer';
 import {optimizeImageUrl, optimizeVideoUrl} from '../utils/mediaOptimizer';
 import {
   clampEntryGifChromaTolerance,
   clampEntryGifDurationMs,
-  clampEntryGifFadeInMs,
   clampEntryGifFadeMs,
   clampEntryGifOpacity,
 } from '../lib/supabase';
 
 export type EntryLifecyclePhase = 'idle' | 'entering' | 'exiting' | 'completed';
+
+export interface EntryGifOverlayHandle {
+  start: () => void;
+}
 
 interface EntryGifOverlayProps {
   src: string | null | undefined;
@@ -20,7 +30,9 @@ interface EntryGifOverlayProps {
   durationMs?: number | null;
   removeGreen?: boolean | null;
   chromaTolerance?: number | null;
-  nonce: number;
+  muteVideo?: boolean;
+  startPausedIdle?: boolean;
+  nonce?: number | null;
   onPhaseChange?: (phase: 'entering' | 'exiting') => void;
   onDone: () => void;
 }
@@ -44,11 +56,11 @@ function isCloudinaryGifUrl(url: string): boolean {
 
 function buildFreshMediaSrc(
   url: string,
-  nonce: number,
+  nonce: number | null | undefined,
   isVideo: boolean,
 ): string {
-  if (isVideo) {
-    // Video elements restart deterministically via currentTime = 0 without busting CDN cache
+  if (isVideo || nonce === null || nonce === undefined) {
+    // Video elements restart deterministically via currentTime = 0 without busting CDN cache or remounting
     return url;
   }
   try {
@@ -119,20 +131,26 @@ function applyGreenChromaKey(
   }
 }
 
-export function EntryGifOverlay({
-  src,
-  opacity,
-  fadeInMs,
-  fadeOutMs,
-  durationMs,
-  removeGreen = false,
-  chromaTolerance,
-  nonce,
-  onPhaseChange,
-  onDone,
-}: EntryGifOverlayProps) {
+export const EntryGifOverlay = forwardRef<
+  EntryGifOverlayHandle,
+  EntryGifOverlayProps
+>(function EntryGifOverlay(
+  {
+    src,
+    opacity,
+    fadeOutMs,
+    durationMs,
+    removeGreen = false,
+    chromaTolerance,
+    muteVideo = true,
+    startPausedIdle = false,
+    nonce = null,
+    onPhaseChange,
+    onDone,
+  },
+  ref,
+) {
   const safeBaseUrl = sanitizeExternalUrl(src);
-  const safeFadeInMs = clampEntryGifFadeInMs(fadeInMs);
   const safeFadeOutMs = clampEntryGifFadeMs(fadeOutMs);
   const safeDurationMs = clampEntryGifDurationMs(durationMs);
   const safeOpacityRatio = clampEntryGifOpacity(opacity) / 100;
@@ -155,30 +173,34 @@ export function EntryGifOverlay({
   }, [safeBaseUrl, canTranscodeCloudinaryGif]);
 
   const isVideo = isVideoMediaUrl(resolvedMediaUrl);
+  const [gifPlayNonce, setGifPlayNonce] = useState<number | null>(
+    startPausedIdle ? null : nonce,
+  );
 
   const mediaSrc = useMemo(
-    () => (resolvedMediaUrl ? buildFreshMediaSrc(resolvedMediaUrl, nonce, isVideo) : ''),
-    [resolvedMediaUrl, nonce, isVideo],
+    () =>
+      resolvedMediaUrl
+        ? buildFreshMediaSrc(resolvedMediaUrl, gifPlayNonce, isVideo)
+        : '',
+    [resolvedMediaUrl, gifPlayNonce, isVideo],
   );
 
   const prefersReducedMotion =
     typeof window !== 'undefined' &&
     Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
 
-  const effectiveFadeInMs = prefersReducedMotion
-    ? Math.min(safeFadeInMs, 150)
-    : safeFadeInMs;
   const effectiveFadeOutMs = prefersReducedMotion
     ? Math.min(safeFadeOutMs, 220)
     : safeFadeOutMs;
   const effectiveDurationMs = prefersReducedMotion
     ? Math.min(safeDurationMs, 360)
-    : Math.max(safeDurationMs, effectiveFadeInMs + 100);
+    : Math.max(safeDurationMs, 100);
 
-  const [phase, setPhase] = useState<'entering' | 'exiting'>('entering');
-  const [visualOpacity, setVisualOpacity] = useState<number>(
-    effectiveFadeInMs === 0 ? safeOpacityRatio : 0,
-  );
+  const initialPhase: 'idle' | 'entering' = startPausedIdle ? 'idle' : 'entering';
+  const [phase, setPhase] = useState<'idle' | 'entering' | 'exiting'>(initialPhase);
+  const phaseRef = useRef<'idle' | 'entering' | 'exiting'>(initialPhase);
+  // Start immediately at target opacity (entry_gif_opacity / 100) with zero fade-in delay
+  const [visualOpacity, setVisualOpacity] = useState<number>(safeOpacityRatio);
   const [corsFallback, setCorsFallback] = useState(false);
 
   const useChromaCanvas = Boolean(removeGreen) && !corsFallback;
@@ -188,12 +210,13 @@ export function EntryGifOverlay({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const processingCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const processingCtxRef = useRef<CanvasRenderingContext2D | null>(null);
+  const hasStartedEnterRef = useRef(!startPausedIdle);
   const startedFadeOutRef = useRef(false);
+  const finishedRef = useRef(false);
   const startedPlaybackRef = useRef(false);
-  const rafOneRef = useRef<number | null>(null);
-  const rafTwoRef = useRef<number | null>(null);
   const chromaRafRef = useRef<number | null>(null);
   const holdTimerRef = useRef<number | null>(null);
+  const safetyTimerRef = useRef<number | null>(null);
   const unmountTimerRef = useRef<number | null>(null);
   const onDoneRef = useRef(onDone);
   const onPhaseChangeRef = useRef(onPhaseChange);
@@ -208,11 +231,11 @@ export function EntryGifOverlay({
 
   useEffect(() => {
     setMp4FallbackToRaw(false);
-  }, [safeBaseUrl, nonce]);
+  }, [safeBaseUrl]);
 
   useEffect(() => {
     setCorsFallback(false);
-  }, [mediaSrc, nonce, removeGreen]);
+  }, [mediaSrc, removeGreen]);
 
   const stopChromaLoop = () => {
     if (chromaRafRef.current !== null) {
@@ -223,17 +246,13 @@ export function EntryGifOverlay({
 
   const clearTimers = () => {
     stopChromaLoop();
-    if (rafOneRef.current !== null) {
-      window.cancelAnimationFrame(rafOneRef.current);
-      rafOneRef.current = null;
-    }
-    if (rafTwoRef.current !== null) {
-      window.cancelAnimationFrame(rafTwoRef.current);
-      rafTwoRef.current = null;
-    }
     if (holdTimerRef.current !== null) {
       window.clearTimeout(holdTimerRef.current);
       holdTimerRef.current = null;
+    }
+    if (safetyTimerRef.current !== null) {
+      window.clearTimeout(safetyTimerRef.current);
+      safetyTimerRef.current = null;
     }
     if (unmountTimerRef.current !== null) {
       window.clearTimeout(unmountTimerRef.current);
@@ -241,8 +260,65 @@ export function EntryGifOverlay({
     }
   };
 
+  const renderSingleChromaFrame = () => {
+    if (!useChromaCanvas) return;
+    const displayCanvas = canvasRef.current;
+    const sourceEl = isVideo ? videoRef.current : imgRef.current;
+    if (!displayCanvas || !sourceEl) return;
+
+    const displayCtx = displayCanvas.getContext('2d');
+    if (!displayCtx) return;
+
+    if (!processingCanvasRef.current) {
+      processingCanvasRef.current = document.createElement('canvas');
+      processingCtxRef.current = processingCanvasRef.current.getContext('2d', {
+        willReadFrequently: true,
+      });
+    }
+    const procCanvas = processingCanvasRef.current;
+    const procCtx = processingCtxRef.current;
+    if (!procCtx) return;
+
+    const ready = isVideo
+      ? (sourceEl as HTMLVideoElement).readyState >= 2
+      : (sourceEl as HTMLImageElement).complete &&
+        (sourceEl as HTMLImageElement).naturalWidth > 0;
+    if (!ready) return;
+
+    const rawWidth = isVideo
+      ? (sourceEl as HTMLVideoElement).videoWidth
+      : (sourceEl as HTMLImageElement).naturalWidth;
+    const rawHeight = isVideo
+      ? (sourceEl as HTMLVideoElement).videoHeight
+      : (sourceEl as HTMLImageElement).naturalHeight;
+    const {width, height} = getScaledCanvasSize(rawWidth, rawHeight);
+    if (width <= 0 || height <= 0) return;
+
+    if (procCanvas.width !== width || procCanvas.height !== height) {
+      procCanvas.width = width;
+      procCanvas.height = height;
+    }
+    if (displayCanvas.width !== width || displayCanvas.height !== height) {
+      displayCanvas.width = width;
+      displayCanvas.height = height;
+    }
+
+    try {
+      procCtx.clearRect(0, 0, width, height);
+      procCtx.drawImage(sourceEl, 0, 0, width, height);
+      const frame = procCtx.getImageData(0, 0, width, height);
+      applyGreenChromaKey(frame, safeChromaTolerance);
+      procCtx.putImageData(frame, 0, 0);
+
+      displayCtx.clearRect(0, 0, width, height);
+      displayCtx.drawImage(procCanvas, 0, 0, width, height);
+    } catch {
+      setCorsFallback(true);
+    }
+  };
+
   const triggerFadeOut = () => {
-    if (startedFadeOutRef.current) return;
+    if (startedFadeOutRef.current || finishedRef.current) return;
     startedFadeOutRef.current = true;
     // Cancel chroma key pixel processing immediately on exiting; display canvas retains last frame during CSS fade-out
     stopChromaLoop();
@@ -251,20 +327,27 @@ export function EntryGifOverlay({
       window.clearTimeout(holdTimerRef.current);
       holdTimerRef.current = null;
     }
+    if (safetyTimerRef.current !== null) {
+      window.clearTimeout(safetyTimerRef.current);
+      safetyTimerRef.current = null;
+    }
 
+    phaseRef.current = 'exiting';
     setPhase('exiting');
     setVisualOpacity(0);
     onPhaseChangeRef.current?.('exiting');
 
     unmountTimerRef.current = window.setTimeout(() => {
       unmountTimerRef.current = null;
+      if (finishedRef.current) return;
+      finishedRef.current = true;
       stopChromaLoop();
       onDoneRef.current();
-    }, effectiveFadeOutMs + 40);
+    }, effectiveFadeOutMs + 20);
   };
 
   const scheduleFadeOutAfter = (delayMs: number) => {
-    if (startedFadeOutRef.current) return;
+    if (startedFadeOutRef.current || finishedRef.current) return;
     if (holdTimerRef.current !== null) {
       window.clearTimeout(holdTimerRef.current);
       holdTimerRef.current = null;
@@ -275,11 +358,69 @@ export function EntryGifOverlay({
     }, delayMs);
   };
 
-  useEffect(() => {
-    clearTimers();
-    startedFadeOutRef.current = false;
+  const beginEnteringPlayback = () => {
+    if (hasStartedEnterRef.current || finishedRef.current) return;
+    hasStartedEnterRef.current = true;
     startedPlaybackRef.current = false;
+    phaseRef.current = 'entering';
     setPhase('entering');
+    // Stay opaque (or smoothly match target opacity) with zero dip to 0 so there is zero black flash
+    setVisualOpacity(safeOpacityRatio);
+    onPhaseChangeRef.current?.('entering');
+
+    if (isVideo && videoRef.current) {
+      const el = videoRef.current;
+      el.defaultMuted = Boolean(muteVideo);
+      el.muted = Boolean(muteVideo);
+      try {
+        el.currentTime = 0;
+      } catch {
+        // Ignore seek errors before metadata is ready
+      }
+      el.play().catch(() => {});
+      if (el.readyState >= 2) {
+        startedPlaybackRef.current = true;
+        scheduleFadeOutAfter(effectiveDurationMs);
+      }
+    } else if (!isVideo) {
+      setGifPlayNonce(Date.now());
+      if (imgRef.current?.complete && imgRef.current.naturalWidth > 0) {
+        startedPlaybackRef.current = true;
+        scheduleFadeOutAfter(effectiveDurationMs);
+      }
+    }
+
+    if (safetyTimerRef.current !== null) {
+      window.clearTimeout(safetyTimerRef.current);
+    }
+    safetyTimerRef.current = window.setTimeout(() => {
+      safetyTimerRef.current = null;
+      triggerFadeOut();
+    }, effectiveDurationMs + 2500);
+  };
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      start: beginEnteringPlayback,
+    }),
+    [effectiveDurationMs, isVideo, muteVideo, safeOpacityRatio],
+  );
+
+  // Standalone / Dashboard preview auto-start path (startPausedIdle === false)
+  useEffect(() => {
+    if (startPausedIdle) {
+      return;
+    }
+
+    clearTimers();
+    hasStartedEnterRef.current = true;
+    startedFadeOutRef.current = false;
+    finishedRef.current = false;
+    startedPlaybackRef.current = false;
+    phaseRef.current = 'entering';
+    setPhase('entering');
+    setGifPlayNonce(nonce);
 
     if (!mediaSrc) {
       onDoneRef.current();
@@ -287,26 +428,12 @@ export function EntryGifOverlay({
     }
 
     onPhaseChangeRef.current?.('entering');
-
-    if (effectiveFadeInMs === 0) {
-      setVisualOpacity(safeOpacityRatio);
-    } else {
-      setVisualOpacity(0);
-      rafOneRef.current = window.requestAnimationFrame(() => {
-        rafOneRef.current = null;
-        rafTwoRef.current = window.requestAnimationFrame(() => {
-          rafTwoRef.current = null;
-          if (!startedFadeOutRef.current) {
-            setVisualOpacity(safeOpacityRatio);
-          }
-        });
-      });
-    }
+    setVisualOpacity(safeOpacityRatio);
 
     if (isVideo && videoRef.current) {
       const el = videoRef.current;
-      el.defaultMuted = true;
-      el.muted = true;
+      el.defaultMuted = Boolean(muteVideo);
+      el.muted = Boolean(muteVideo);
       try {
         el.currentTime = 0;
       } catch {
@@ -316,8 +443,8 @@ export function EntryGifOverlay({
     }
 
     // Safety cap so slow or stalled media never lingers indefinitely
-    holdTimerRef.current = window.setTimeout(() => {
-      holdTimerRef.current = null;
+    safetyTimerRef.current = window.setTimeout(() => {
+      safetyTimerRef.current = null;
       triggerFadeOut();
     }, effectiveDurationMs + 2500);
 
@@ -325,14 +452,28 @@ export function EntryGifOverlay({
       clearTimers();
     };
   }, [
-    mediaSrc,
+    startPausedIdle,
+    resolvedMediaUrl,
     nonce,
-    effectiveFadeInMs,
     effectiveFadeOutMs,
     effectiveDurationMs,
     safeOpacityRatio,
     isVideo,
+    muteVideo,
   ]);
+
+  useEffect(() => {
+    if (phaseRef.current !== 'exiting' && !startedFadeOutRef.current) {
+      setVisualOpacity(safeOpacityRatio);
+    }
+  }, [safeOpacityRatio]);
+
+  // Cleanup timers if pre-mounted idle overlay unmounts before finishing
+  useEffect(() => {
+    return () => {
+      clearTimers();
+    };
+  }, []);
 
   // Real-time Canvas Chroma Key loop (capped <= 640px, cached offscreen willReadFrequently ctx, cancels on exiting/unmount)
   useEffect(() => {
@@ -431,30 +572,54 @@ export function EntryGifOverlay({
       cancelled = true;
       stopChromaLoop();
     };
-  }, [useChromaCanvas, mediaSrc, isVideo, safeChromaTolerance, nonce, phase]);
+  }, [useChromaCanvas, mediaSrc, isVideo, safeChromaTolerance, phase]);
 
   if (!mediaSrc) return null;
 
   const handleReadyToPlay = () => {
-    if (startedPlaybackRef.current) return;
+    if (phaseRef.current === 'idle') {
+      if (useChromaCanvas) {
+        renderSingleChromaFrame();
+      }
+      return;
+    }
+
+    if (phaseRef.current !== 'entering' || startedPlaybackRef.current) return;
     startedPlaybackRef.current = true;
 
     if (isVideo && videoRef.current) {
       const el = videoRef.current;
-      el.defaultMuted = true;
-      el.muted = true;
-      try {
-        el.currentTime = 0;
-      } catch {
-        // Ignore seek errors if already ready
+      el.defaultMuted = Boolean(muteVideo);
+      el.muted = Boolean(muteVideo);
+      if (el.paused) {
+        try {
+          el.currentTime = 0;
+        } catch {
+          // Ignore seek errors if already ready
+        }
+        el.play().catch(() => {});
       }
-      el.play().catch(() => {});
     }
 
     scheduleFadeOutAfter(effectiveDurationMs);
   };
 
+  const handleVideoTimeUpdate = () => {
+    if (phaseRef.current !== 'entering' || startedFadeOutRef.current) return;
+    const el = videoRef.current;
+    if (!el) return;
+    // Start crossfade 350ms before the entry video ends so background video crossfades with zero pause
+    if (
+      Number.isFinite(el.duration) &&
+      el.duration > 0.5 &&
+      el.currentTime >= el.duration - 0.35
+    ) {
+      triggerFadeOut();
+    }
+  };
+
   const handleVideoEnded = () => {
+    if (phaseRef.current !== 'entering') return;
     triggerFadeOut();
   };
 
@@ -475,17 +640,19 @@ export function EntryGifOverlay({
       return;
     }
     clearTimers();
-    onDoneRef.current();
+    if (!finishedRef.current) {
+      finishedRef.current = true;
+      onDoneRef.current();
+    }
   };
 
-  const transitionMs =
-    phase === 'exiting' ? effectiveFadeOutMs : effectiveFadeInMs;
+  const transitionMs = phase === 'exiting' ? effectiveFadeOutMs : 0;
 
   return (
     <div
       aria-hidden="true"
       data-entry-phase={phase}
-      className="fixed inset-0 z-[60] w-screen h-[100dvh] pointer-events-none overflow-hidden select-none"
+      className="fixed inset-0 z-40 w-screen h-[100dvh] bg-transparent pointer-events-none overflow-hidden select-none"
       style={{
         opacity: visualOpacity,
         transform: phase === 'exiting' ? 'scale(1.03)' : 'scale(1)',
@@ -499,34 +666,35 @@ export function EntryGifOverlay({
       {useChromaCanvas && (
         <canvas
           ref={canvasRef}
-          className="w-full h-full object-cover object-center block"
+          className="w-full h-full bg-transparent object-cover object-center block"
         />
       )}
 
       {isVideo ? (
         <video
           ref={videoRef}
-          key={`${nonce}-${mediaSrc}-${useChromaCanvas ? 'cors' : 'std'}`}
+          key={`${resolvedMediaUrl}-${useChromaCanvas ? 'cors' : 'std'}`}
           src={mediaSrc}
           crossOrigin={useChromaCanvas ? 'anonymous' : undefined}
-          autoPlay
-          muted
+          autoPlay={!startPausedIdle}
+          muted={phase === 'idle' ? true : Boolean(muteVideo)}
           playsInline
           preload="auto"
           onLoadedData={handleReadyToPlay}
           onCanPlay={handleReadyToPlay}
+          onTimeUpdate={handleVideoTimeUpdate}
           onEnded={handleVideoEnded}
           onError={handleMediaError}
           className={
             useChromaCanvas
               ? 'hidden'
-              : 'w-full h-full object-cover object-center block'
+              : 'w-full h-full bg-transparent object-cover object-center block'
           }
         />
       ) : (
         <img
           ref={imgRef}
-          key={`${nonce}-${mediaSrc}-${useChromaCanvas ? 'cors' : 'std'}`}
+          key={`${resolvedMediaUrl}-${gifPlayNonce ?? 'idle'}-${useChromaCanvas ? 'cors' : 'std'}`}
           src={mediaSrc}
           crossOrigin={useChromaCanvas ? 'anonymous' : undefined}
           alt=""
@@ -538,10 +706,10 @@ export function EntryGifOverlay({
           className={
             useChromaCanvas
               ? 'hidden'
-              : 'w-full h-full object-cover object-center block'
+              : 'w-full h-full bg-transparent object-cover object-center block'
           }
         />
       )}
     </div>
   );
-}
+});

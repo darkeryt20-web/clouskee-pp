@@ -41,11 +41,11 @@ export const MUSIC_STYLES = [
 ] as const;
 
 function formatClock(seconds: number): string {
-  if (!Number.isFinite(seconds) || seconds <= 0) return '0:00';
+  if (!Number.isFinite(seconds) || seconds <= 0) return '00:00';
   const total = Math.floor(seconds);
   const mins = Math.floor(total / 60);
   const secs = total % 60;
-  return `${mins}:${String(secs).padStart(2, '0')}`;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
 interface MusicPlayerCardProps {
@@ -90,7 +90,7 @@ export function MusicPlayerCard({
   const progressPct =
     duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
   const remainingSec = duration > 0 ? Math.max(0, duration - currentTime) : 0;
-  const countdownText = `-${formatClock(remainingSec)}`;
+  const countdownText = formatClock(remainingSec);
 
   const glassStyle: CSSProperties = {
     backgroundColor: `rgba(12, 12, 16, ${Math.min(0.95, Math.max(0.32, cardOpacity))})`,

@@ -47,7 +47,6 @@ import {
   clampDiscordActivityZIndex,
   clampEntryGifChromaTolerance,
   clampEntryGifDurationMs,
-  clampEntryGifFadeInMs,
   clampEntryGifFadeMs,
   clampEntryGifOpacity,
   clampSnowBurstCount,
@@ -67,9 +66,6 @@ import {
   ENTRY_GIF_DURATION_MAX_MS,
   ENTRY_GIF_DURATION_MIN_MS,
   ENTRY_GIF_FADE_DEFAULT_MS,
-  ENTRY_GIF_FADE_IN_DEFAULT_MS,
-  ENTRY_GIF_FADE_IN_MAX_MS,
-  ENTRY_GIF_FADE_IN_MIN_MS,
   ENTRY_GIF_FADE_MAX_MS,
   ENTRY_GIF_FADE_MIN_MS,
   ENTRY_GIF_OPACITY_DEFAULT,
@@ -241,9 +237,6 @@ export function DashboardPage() {
   const [clickToEnterText, setClickToEnterText] = useState('Click to Enter');
   const [entryGifEnabled, setEntryGifEnabled] = useState(false);
   const [entryGifUrl, setEntryGifUrl] = useState('');
-  const [entryGifFadeInMs, setEntryGifFadeInMs] = useState(
-    ENTRY_GIF_FADE_IN_DEFAULT_MS,
-  );
   const [entryGifFadeMs, setEntryGifFadeMs] = useState(
     ENTRY_GIF_FADE_DEFAULT_MS,
   );
@@ -342,7 +335,6 @@ export function DashboardPage() {
   const lastSavedEntryGifRef = useRef<{
     entry_gif_enabled: boolean;
     entry_gif_url: string;
-    entry_gif_fade_in_ms: number;
     entry_gif_fade_ms: number;
     entry_gif_duration_ms: number;
     entry_gif_opacity: number;
@@ -356,7 +348,6 @@ export function DashboardPage() {
   }>({
     entry_gif_enabled: false,
     entry_gif_url: '',
-    entry_gif_fade_in_ms: ENTRY_GIF_FADE_IN_DEFAULT_MS,
     entry_gif_fade_ms: ENTRY_GIF_FADE_DEFAULT_MS,
     entry_gif_duration_ms: ENTRY_GIF_DURATION_DEFAULT_MS,
     entry_gif_opacity: ENTRY_GIF_OPACITY_DEFAULT,
@@ -490,7 +481,6 @@ export function DashboardPage() {
     if (!activeProfile?.id) {
       setEntryGifEnabled(false);
       setEntryGifUrl('');
-      setEntryGifFadeInMs(ENTRY_GIF_FADE_IN_DEFAULT_MS);
       setEntryGifFadeMs(ENTRY_GIF_FADE_DEFAULT_MS);
       setEntryGifDurationMs(ENTRY_GIF_DURATION_DEFAULT_MS);
       setEntryGifOpacity(ENTRY_GIF_OPACITY_DEFAULT);
@@ -504,7 +494,6 @@ export function DashboardPage() {
       lastSavedEntryGifRef.current = {
         entry_gif_enabled: false,
         entry_gif_url: '',
-        entry_gif_fade_in_ms: ENTRY_GIF_FADE_IN_DEFAULT_MS,
         entry_gif_fade_ms: ENTRY_GIF_FADE_DEFAULT_MS,
         entry_gif_duration_ms: ENTRY_GIF_DURATION_DEFAULT_MS,
         entry_gif_opacity: ENTRY_GIF_OPACITY_DEFAULT,
@@ -528,9 +517,6 @@ export function DashboardPage() {
         }
         const nextEnabled = res.data.entry_gif_enabled === true;
         const nextUrl = res.data.entry_gif_url ?? '';
-        const nextFadeInMs = clampEntryGifFadeInMs(
-          res.data.entry_gif_fade_in_ms,
-        );
         const nextFadeMs = clampEntryGifFadeMs(res.data.entry_gif_fade_ms);
         const nextDurationMs = clampEntryGifDurationMs(
           res.data.entry_gif_duration_ms,
@@ -553,7 +539,6 @@ export function DashboardPage() {
 
         setEntryGifEnabled(nextEnabled);
         setEntryGifUrl(nextUrl);
-        setEntryGifFadeInMs(nextFadeInMs);
         setEntryGifFadeMs(nextFadeMs);
         setEntryGifDurationMs(nextDurationMs);
         setEntryGifOpacity(nextOpacity);
@@ -567,7 +552,6 @@ export function DashboardPage() {
         lastSavedEntryGifRef.current = {
           entry_gif_enabled: nextEnabled,
           entry_gif_url: nextUrl,
-          entry_gif_fade_in_ms: nextFadeInMs,
           entry_gif_fade_ms: nextFadeMs,
           entry_gif_duration_ms: nextDurationMs,
           entry_gif_opacity: nextOpacity,
@@ -956,7 +940,6 @@ export function DashboardPage() {
       await updateOwnProfile({music_url: null});
     } else if (target === 'entry_gif') {
       setEntryGifUrl('');
-      const nextFadeInMs = clampEntryGifFadeInMs(entryGifFadeInMs);
       const nextFadeMs = clampEntryGifFadeMs(entryGifFadeMs);
       const nextDurationMs = clampEntryGifDurationMs(entryGifDurationMs);
       const nextOpacity = clampEntryGifOpacity(entryGifOpacity);
@@ -974,7 +957,7 @@ export function DashboardPage() {
         {
           entry_gif_enabled: entryGifEnabled,
           entry_gif_url: null,
-          entry_gif_fade_in_ms: nextFadeInMs,
+          entry_gif_fade_in_ms: 0,
           entry_gif_fade_ms: nextFadeMs,
           entry_gif_duration_ms: nextDurationMs,
           entry_gif_opacity: nextOpacity,
@@ -994,7 +977,6 @@ export function DashboardPage() {
       lastSavedEntryGifRef.current = {
         entry_gif_enabled: entryGifEnabled,
         entry_gif_url: '',
-        entry_gif_fade_in_ms: nextFadeInMs,
         entry_gif_fade_ms: nextFadeMs,
         entry_gif_duration_ms: nextDurationMs,
         entry_gif_opacity: nextOpacity,
@@ -1194,7 +1176,6 @@ export function DashboardPage() {
         });
       } else if (target === 'entry_gif') {
         setEntryGifUrl(secureUrl);
-        const nextFadeInMs = clampEntryGifFadeInMs(entryGifFadeInMs);
         const nextFadeMs = clampEntryGifFadeMs(entryGifFadeMs);
         const nextDurationMs = clampEntryGifDurationMs(entryGifDurationMs);
         const nextOpacity = clampEntryGifOpacity(entryGifOpacity);
@@ -1212,7 +1193,7 @@ export function DashboardPage() {
           {
             entry_gif_enabled: entryGifEnabled,
             entry_gif_url: secureUrl,
-            entry_gif_fade_in_ms: nextFadeInMs,
+            entry_gif_fade_in_ms: 0,
             entry_gif_fade_ms: nextFadeMs,
             entry_gif_duration_ms: nextDurationMs,
             entry_gif_opacity: nextOpacity,
@@ -1232,7 +1213,6 @@ export function DashboardPage() {
         lastSavedEntryGifRef.current = {
           entry_gif_enabled: entryGifEnabled,
           entry_gif_url: secureUrl,
-          entry_gif_fade_in_ms: nextFadeInMs,
           entry_gif_fade_ms: nextFadeMs,
           entry_gif_duration_ms: nextDurationMs,
           entry_gif_opacity: nextOpacity,
@@ -1510,7 +1490,6 @@ export function DashboardPage() {
       ? requestedCursorEffect
       : 'none';
 
-    const nextEntryGifFadeInMs = clampEntryGifFadeInMs(entryGifFadeInMs);
     const nextEntryGifFadeMs = clampEntryGifFadeMs(entryGifFadeMs);
     const nextEntryGifDurationMs = clampEntryGifDurationMs(entryGifDurationMs);
     const nextEntryGifOpacity = clampEntryGifOpacity(entryGifOpacity);
@@ -1523,8 +1502,6 @@ export function DashboardPage() {
     const entryGifChanged =
       entryGifEnabled !== lastSavedEntryGifRef.current.entry_gif_enabled ||
       (safeEntryGifUrl ?? '') !== lastSavedEntryGifRef.current.entry_gif_url ||
-      nextEntryGifFadeInMs !==
-        lastSavedEntryGifRef.current.entry_gif_fade_in_ms ||
       nextEntryGifFadeMs !== lastSavedEntryGifRef.current.entry_gif_fade_ms ||
       nextEntryGifDurationMs !==
         lastSavedEntryGifRef.current.entry_gif_duration_ms ||
@@ -1605,7 +1582,7 @@ export function DashboardPage() {
           {
             entry_gif_enabled: entryGifEnabled,
             entry_gif_url: safeEntryGifUrl,
-            entry_gif_fade_in_ms: nextEntryGifFadeInMs,
+            entry_gif_fade_in_ms: 0,
             entry_gif_fade_ms: nextEntryGifFadeMs,
             entry_gif_duration_ms: nextEntryGifDurationMs,
             entry_gif_opacity: nextEntryGifOpacity,
@@ -1625,7 +1602,6 @@ export function DashboardPage() {
         lastSavedEntryGifRef.current = {
           entry_gif_enabled: entryGifEnabled,
           entry_gif_url: safeEntryGifUrl ?? '',
-          entry_gif_fade_in_ms: nextEntryGifFadeInMs,
           entry_gif_fade_ms: nextEntryGifFadeMs,
           entry_gif_duration_ms: nextEntryGifDurationMs,
           entry_gif_opacity: nextEntryGifOpacity,
@@ -2498,50 +2474,6 @@ export function DashboardPage() {
                             <div className="rounded-xl bg-[#0b0615] border border-purple-500/20 p-3 space-y-2">
                               <div className="flex items-center justify-between gap-2 text-xs">
                                 <label
-                                  htmlFor="dash-entry-gif-fade-in"
-                                  className="text-slate-300"
-                                >
-                                  Fade In Time
-                                </label>
-                                <span className="font-mono text-purple-300 tabular-nums">
-                                  {entryGifFadeInMs}ms
-                                </span>
-                              </div>
-                              <div className="flex items-center gap-2.5">
-                                <input
-                                  id="dash-entry-gif-fade-in"
-                                  type="range"
-                                  min={ENTRY_GIF_FADE_IN_MIN_MS}
-                                  max={ENTRY_GIF_FADE_IN_MAX_MS}
-                                  step={50}
-                                  value={entryGifFadeInMs}
-                                  onChange={(e) =>
-                                    setEntryGifFadeInMs(
-                                      clampEntryGifFadeInMs(e.target.value),
-                                    )
-                                  }
-                                  className="flex-1 accent-purple-500 cursor-pointer"
-                                />
-                                <input
-                                  type="number"
-                                  min={ENTRY_GIF_FADE_IN_MIN_MS}
-                                  max={ENTRY_GIF_FADE_IN_MAX_MS}
-                                  step={50}
-                                  aria-label="Fade in time in milliseconds"
-                                  value={entryGifFadeInMs}
-                                  onChange={(e) =>
-                                    setEntryGifFadeInMs(
-                                      clampEntryGifFadeInMs(e.target.value),
-                                    )
-                                  }
-                                  className="w-20 rounded-lg bg-[#07030d] border border-purple-500/25 px-2 py-1 text-right font-mono text-xs text-white tabular-nums focus:outline-none"
-                                />
-                              </div>
-                            </div>
-
-                            <div className="rounded-xl bg-[#0b0615] border border-purple-500/20 p-3 space-y-2">
-                              <div className="flex items-center justify-between gap-2 text-xs">
-                                <label
                                   htmlFor="dash-entry-gif-fade"
                                   className="text-slate-300"
                                 >
@@ -2630,7 +2562,7 @@ export function DashboardPage() {
                               </p>
                             </div>
 
-                            <div className="rounded-xl bg-[#0b0615] border border-purple-500/20 p-3 space-y-2">
+                            <div className="sm:col-span-2 rounded-xl bg-[#0b0615] border border-purple-500/20 p-3 space-y-2">
                               <div className="flex items-center justify-between gap-2 text-xs">
                                 <label
                                   htmlFor="dash-entry-gif-opacity"
@@ -3906,7 +3838,7 @@ export function DashboardPage() {
                                 toggle: () => setMusicShowProgress((v) => !v),
                               },
                               {
-                                label: 'Countdown Timer (-mm:ss)',
+                                label: 'Countdown Timer (mm:ss)',
                                 checked: musicShowCountdown,
                                 toggle: () => setMusicShowCountdown((v) => !v),
                               },
@@ -4686,7 +4618,7 @@ export function DashboardPage() {
           <EntryGifOverlay
             src={entryGifUrl}
             opacity={entryGifOpacity}
-            fadeInMs={entryGifFadeInMs}
+            fadeInMs={0}
             fadeOutMs={entryGifFadeMs}
             durationMs={entryGifDurationMs}
             removeGreen={entryGifRemoveGreen}

@@ -4,7 +4,6 @@ import {
   clampDiscordActivityZIndex,
   clampEntryGifChromaTolerance,
   clampEntryGifDurationMs,
-  clampEntryGifFadeInMs,
   clampEntryGifFadeMs,
   clampEntryGifOpacity,
   clampSnowBurstCount,
@@ -35,7 +34,11 @@ import {CustomCursorLayer, useFinePointer} from './CustomCursorLayer';
 import {LightningCursorCanvas} from './LightningCursorCanvas';
 import {SnowCursorCanvas} from './SnowCursorCanvas';
 import {SmartBackgroundVideo, SmartImage} from './CloudinaryMedia';
-import {EntryGifOverlay, EntryLifecyclePhase} from './EntryGifOverlay';
+import {
+  EntryGifOverlay,
+  EntryGifOverlayHandle,
+  EntryLifecyclePhase,
+} from './EntryGifOverlay';
 import {usePerformanceProfile} from '../hooks/usePerformanceProfile';
 import {optimizeImageUrl, optimizeVideoUrl} from '../utils/mediaOptimizer';
 
@@ -302,7 +305,6 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
     profile.click_to_enter_text?.trim() || 'Click to Enter';
   const entryGifEnabled = Boolean(profile.entry_gif_enabled);
   const safeEntryGifUrl = sanitizeExternalUrl(profile.entry_gif_url);
-  const entryGifFadeInMs = clampEntryGifFadeInMs(profile.entry_gif_fade_in_ms);
   const entryGifFadeMs = clampEntryGifFadeMs(profile.entry_gif_fade_ms);
   const entryGifDurationMs = clampEntryGifDurationMs(
     profile.entry_gif_duration_ms,
@@ -320,7 +322,7 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
     isPreview || !clickToEnterEnabled ? 'completed' : 'idle',
   );
   const [gateExiting, setGateExiting] = useState(false);
-  const [entryGifNonce, setEntryGifNonce] = useState<number | null>(null);
+  const [splashLocked, setSplashLocked] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -329,7 +331,10 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const entryOverlayRef = useRef<EntryGifOverlayHandle | null>(null);
   const gateTimerRef = useRef<number | null>(null);
+  const hasEnteredRef = useRef(isPreview || !clickToEnterEnabled);
+  const splashFinishedRef = useRef(isPreview || !clickToEnterEnabled);
   const hasUserClickedEnterRef = useRef(false);
   const hasTriggeredEntryAudioRef = useRef(false);
 
@@ -456,20 +461,27 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
     };
   }, [isPreview]);
 
+  const hasPreloadedEntrySplash =
+    !isPreview &&
+    clickToEnterEnabled &&
+    entryGifEnabled &&
+    Boolean(safeEntryGifUrl) &&
+    !splashLocked;
+
   useEffect(() => {
     if (gateTimerRef.current !== null) {
       window.clearTimeout(gateTimerRef.current);
       gateTimerRef.current = null;
     }
+    const skipGate = isPreview || !clickToEnterEnabled;
+    hasEnteredRef.current = skipGate;
+    splashFinishedRef.current = skipGate;
     hasUserClickedEnterRef.current = false;
     hasTriggeredEntryAudioRef.current = false;
+    setSplashLocked(skipGate);
     setGateExiting(false);
-    setEntryGifNonce(null);
-    if (isPreview || !clickToEnterEnabled) {
-      setEntryPhase('completed');
-    } else {
-      setEntryPhase('idle');
-    }
+    setEntryPhase(skipGate ? 'completed' : 'idle');
+
     return () => {
       if (gateTimerRef.current !== null) {
         window.clearTimeout(gateTimerRef.current);
@@ -487,51 +499,59 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
   }, [safeMusicUrl]);
 
   // Ordered lifecycle media gate:
-  // - Background <video> stays strictly paused during `idle`, `entering`, and `exiting`, starting only at `completed`.
-  // - Audio stays stopped on `idle`; when `entry_music_start_with_splash` is false it stays paused until `completed`,
-  //   and when `entry_music_start_with_splash` is true audio started on click continues smoothly into `completed`.
+  // - Background <video> stays paused with preload="metadata" during `idle` and `entering`,
+  //   starting playback immediately on `exiting` to crossfade smoothly into `completed`.
+  // - Audio stays stopped on `idle`; starts immediately on click when `entry_music_start_with_splash`
+  //   is true, or starts seamlessly on `exiting`/`completed` when false without re-triggering.
   useEffect(() => {
     const videoEl = videoRef.current;
     const audioEl = audioRef.current;
+    const shouldPlayBgVideo =
+      entryPhase === 'exiting' || entryPhase === 'completed';
 
-    if (entryPhase !== 'completed') {
-      if (videoEl) {
+    if (videoEl) {
+      if (shouldPlayBgVideo && profile.bg_type === 'video' && safeBgUrl) {
+        videoEl.defaultMuted = true;
+        videoEl.muted = true;
+        videoEl.play().catch(() => {});
+      } else {
         videoEl.pause();
-        try {
-          videoEl.currentTime = 0;
-        } catch {
-          // Ignore seek errors before metadata is ready
+        if (videoEl.currentTime > 0) {
+          try {
+            videoEl.currentTime = 0;
+          } catch {
+            // Ignore seek errors before metadata is ready
+          }
         }
       }
-      const allowSplashAudio =
-        entryMusicStartWithSplash &&
-        hasTriggeredEntryAudioRef.current &&
-        (entryPhase === 'entering' || entryPhase === 'exiting');
+    }
 
-      if (!allowSplashAudio) {
-        if (audioEl) {
-          audioEl.pause();
+    if (entryPhase === 'idle' || (entryPhase === 'entering' && !entryMusicStartWithSplash)) {
+      if (audioEl) {
+        audioEl.pause();
+        if (audioEl.currentTime > 0) {
           try {
             audioEl.currentTime = 0;
           } catch {
             // Ignore seek errors before metadata is ready
           }
         }
-        setIsPlaying(false);
       }
+      setIsPlaying(false);
       return;
     }
 
-    if (profile.bg_type === 'video' && safeBgUrl && videoEl) {
-      videoEl.defaultMuted = true;
-      videoEl.muted = true;
-      videoEl.play().catch(() => {});
-    }
-
-    if (safeMusicUrl && audioEl && !audioEl.muted && audioEl.volume > 0) {
+    if (
+      shouldPlayBgVideo &&
+      safeMusicUrl &&
+      audioEl &&
+      !audioEl.muted &&
+      audioEl.volume > 0
+    ) {
       const shouldStartDelayedAfterClick =
         hasUserClickedEnterRef.current && !hasTriggeredEntryAudioRef.current;
       const shouldAutoplayWithoutGate =
+        entryPhase === 'completed' &&
         !isPreview &&
         !clickToEnterEnabled &&
         Boolean(profile.music_autoplay) &&
@@ -559,7 +579,14 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
   ]);
 
   const handleEnterSite = () => {
-    if (entryPhase !== 'idle') return;
+    if (
+      hasEnteredRef.current ||
+      splashFinishedRef.current ||
+      entryPhase !== 'idle'
+    ) {
+      return;
+    }
+    hasEnteredRef.current = true;
     hasUserClickedEnterRef.current = true;
 
     const audioEl = audioRef.current;
@@ -578,17 +605,16 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
         .catch(() => setIsPlaying(false));
     }
 
-    const shouldShowEntryGif =
-      !isPreview && entryGifEnabled && Boolean(safeEntryGifUrl);
-
-    if (shouldShowEntryGif) {
+    if (hasPreloadedEntrySplash && entryOverlayRef.current) {
       setGateExiting(false);
       setEntryPhase('entering');
-      setEntryGifNonce(Date.now());
+      entryOverlayRef.current.start();
       return;
     }
 
     if (reduceAnimations) {
+      splashFinishedRef.current = true;
+      setSplashLocked(true);
       setEntryPhase('completed');
       return;
     }
@@ -598,6 +624,8 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
       gateTimerRef.current = window.setTimeout(() => {
         gateTimerRef.current = null;
         setGateExiting(false);
+        splashFinishedRef.current = true;
+        setSplashLocked(true);
         setEntryPhase('completed');
       }, 260);
     }
@@ -606,11 +634,45 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
   const handleEntryOverlayPhaseChange = (
     overlayPhase: 'entering' | 'exiting',
   ) => {
-    setEntryPhase((prev) => (prev === 'completed' ? prev : overlayPhase));
+    if (splashFinishedRef.current) return;
+
+    if (overlayPhase === 'exiting') {
+      // Start background video immediately during fade-out so user crossfades into live video
+      const videoEl = videoRef.current;
+      if (profile.bg_type === 'video' && safeBgUrl && videoEl) {
+        videoEl.defaultMuted = true;
+        videoEl.muted = true;
+        videoEl.play().catch(() => {});
+      }
+
+      // If music waits for splash finish, begin playback right as fade-out starts
+      const audioEl = audioRef.current;
+      if (
+        !entryMusicStartWithSplash &&
+        hasUserClickedEnterRef.current &&
+        !hasTriggeredEntryAudioRef.current &&
+        safeMusicUrl &&
+        audioEl &&
+        !audioEl.muted &&
+        audioEl.volume > 0
+      ) {
+        hasTriggeredEntryAudioRef.current = true;
+        audioEl
+          .play()
+          .then(() => setIsPlaying(true))
+          .catch(() => setIsPlaying(false));
+      }
+    }
+
+    setEntryPhase((prev) =>
+      prev === 'completed' || splashFinishedRef.current ? 'completed' : overlayPhase,
+    );
   };
 
   const handleEntryOverlayDone = () => {
-    setEntryGifNonce(null);
+    if (splashFinishedRef.current) return;
+    splashFinishedRef.current = true;
+    setSplashLocked(true);
     setEntryPhase('completed');
   };
 
@@ -663,7 +725,7 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
     setCursorPos((prev) => ({...prev, visible: false}));
   };
 
-  const bgPositionClass = isPreview ? 'absolute inset-0' : 'fixed inset-0';
+  const bgPositionClass = isPreview ? 'absolute inset-0 z-0' : 'fixed inset-0 z-0';
   const cornerPositions: Exclude<
     MusicCardPosition,
     'profile_card_on' | 'profile_card_bottom'
@@ -758,12 +820,19 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
       } bg-[#09090c] flex items-center justify-center`}
       style={{fontFamily: `"${fontFamily}", sans-serif`}}
     >
-      {/* Background Video — Always Mounted When Valid URL Exists, Playback Gated Until Entry Completes */}
+      {/* Background Video — Always Mounted Underneath at z-0, Crossfades In Immediately on Splash Exiting */}
       {profile.bg_type === 'video' && safeBgUrl && (
         <SmartBackgroundVideo
           src={safeBgUrl}
           videoRef={videoRef}
-          shouldPlay={entryPhase === 'completed'}
+          shouldPlay={entryPhase === 'exiting' || entryPhase === 'completed'}
+          preloadMode={
+            entryPhase === 'idle'
+              ? 'metadata'
+              : lowDataMode && entryPhase === 'entering'
+                ? 'metadata'
+                : 'auto'
+          }
           maxWidth={lowDataMode ? 1280 : 1920}
           maxHeight={lowDataMode ? 720 : 1080}
           className={`${bgPositionClass} w-full h-full object-cover object-center pointer-events-none scale-105`}
@@ -807,7 +876,7 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
           loop
           preload={
             entryPhase === 'idle' ||
-            (!entryMusicStartWithSplash && entryPhase !== 'completed')
+            (!entryMusicStartWithSplash && entryPhase === 'entering')
               ? 'none'
               : constrainedGpu
                 ? 'none'
@@ -1074,38 +1143,42 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
             }
           }}
           aria-label={clickToEnterText}
-          className={`fixed inset-0 h-[100dvh] z-50 bg-black/85 flex items-center justify-center px-6 cursor-pointer select-none transition-opacity duration-300 ${
-            constrainedGpu ? '' : 'backdrop-blur-md'
+          className={`fixed inset-0 h-[100dvh] z-50 flex items-center justify-center px-6 cursor-pointer select-none transition-opacity duration-300 ${
+            hasPreloadedEntrySplash
+              ? 'bg-transparent'
+              : `bg-black/85 ${constrainedGpu ? '' : 'backdrop-blur-md'}`
           } ${gateExiting ? 'opacity-0 pointer-events-none' : 'opacity-100'}`}
-          style={{
-            backgroundImage: `radial-gradient(circle at 50% 50%, ${accentColor}1c 0%, rgba(0, 0, 0, 0.88) 58%)`,
-          }}
+          style={
+            hasPreloadedEntrySplash
+              ? undefined
+              : {
+                  backgroundImage: `radial-gradient(circle at 50% 50%, ${accentColor}1c 0%, rgba(0, 0, 0, 0.88) 58%)`,
+                }
+          }
         >
-          <span className="text-base sm:text-lg font-medium tracking-wide text-white/90 hover:text-white transition-all duration-200 hover:scale-[1.03]">
+          <span className="text-base sm:text-lg font-medium tracking-wide text-white/95 drop-shadow-[0_2px_12px_rgba(0,0,0,0.85)] hover:text-white transition-all duration-200 hover:scale-[1.03]">
             {clickToEnterText}
           </span>
         </div>
       )}
 
-      {/* Full-Screen Entry GIF/MP4 Splash Transition (Strict DB-Only, Never Uses Default/Stock Media) */}
-      {!isPreview &&
-        entryGifEnabled &&
-        Boolean(safeEntryGifUrl) &&
-        entryGifNonce !== null &&
-        (entryPhase === 'entering' || entryPhase === 'exiting') && (
-          <EntryGifOverlay
-            src={safeEntryGifUrl}
-            opacity={entryGifOpacity}
-            fadeInMs={entryGifFadeInMs}
-            fadeOutMs={entryGifFadeMs}
-            durationMs={entryGifDurationMs}
-            removeGreen={entryGifRemoveGreen}
-            chromaTolerance={entryGifChromaTolerance}
-            nonce={entryGifNonce}
-            onPhaseChange={handleEntryOverlayPhaseChange}
-            onDone={handleEntryOverlayDone}
-          />
-        )}
+      {/* Full-Screen Entry GIF/MP4 Splash Transition — Pre-Mounted in Idle, Crossfades Directly Into Background Video */}
+      {hasPreloadedEntrySplash && entryPhase !== 'completed' && (
+        <EntryGifOverlay
+          ref={entryOverlayRef}
+          src={safeEntryGifUrl}
+          opacity={entryGifOpacity}
+          fadeInMs={0}
+          fadeOutMs={entryGifFadeMs}
+          durationMs={entryGifDurationMs}
+          removeGreen={entryGifRemoveGreen}
+          chromaTolerance={entryGifChromaTolerance}
+          muteVideo={Boolean(safeMusicUrl && entryMusicStartWithSplash)}
+          startPausedIdle
+          onPhaseChange={handleEntryOverlayPhaseChange}
+          onDone={handleEntryOverlayDone}
+        />
+      )}
 
       {/* Electric Lightning & Click Shockwave Canvas Overlay */}
       <LightningCursorCanvas

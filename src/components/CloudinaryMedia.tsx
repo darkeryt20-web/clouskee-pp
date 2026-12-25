@@ -114,6 +114,7 @@ interface SmartBackgroundVideoProps {
   src: string | null | undefined;
   videoRef: RefObject<HTMLVideoElement | null>;
   shouldPlay?: boolean;
+  preloadMode?: 'none' | 'metadata' | 'auto';
   maxWidth?: number;
   maxHeight?: number;
   className?: string;
@@ -123,13 +124,14 @@ interface SmartBackgroundVideoProps {
 /**
  * Renders strictly muted looping background videos via @cloudinary/react <AdvancedVideo>
  * for Cloudinary assets or standard <video> for external URLs. Always remains mounted
- * whenever a valid video URL exists, and respects `shouldPlay` so playback starts only
- * after the profile entry sequence completes.
+ * whenever a valid video URL exists, and respects `shouldPlay` so playback starts cleanly
+ * when crossfading from the entry sequence.
  */
 export function SmartBackgroundVideo({
   src,
   videoRef,
   shouldPlay = true,
+  preloadMode,
   maxWidth = 1920,
   maxHeight = 1080,
   className,
@@ -184,10 +186,12 @@ export function SmartBackgroundVideo({
       el.play().catch(() => {});
     } else {
       el.pause();
-      try {
-        el.currentTime = 0;
-      } catch {
-        // Ignore seek errors before metadata is ready
+      if (el.currentTime > 0) {
+        try {
+          el.currentTime = 0;
+        } catch {
+          // Ignore seek errors before metadata is ready
+        }
       }
     }
   };
@@ -201,21 +205,7 @@ export function SmartBackgroundVideo({
     return null;
   }
 
-  // Strictly defer network fetching and decoding of background video until entry completes
-  if (!shouldPlay) {
-    return (
-      <video
-        ref={videoRef}
-        loop
-        muted
-        playsInline
-        preload="none"
-        aria-hidden="true"
-        className={className}
-        style={style}
-      />
-    );
-  }
+  const resolvedPreload = preloadMode ?? (shouldPlay ? 'auto' : 'metadata');
 
   if (cldVid) {
     return (
@@ -223,11 +213,11 @@ export function SmartBackgroundVideo({
         cldVid={cldVid}
         sources={videoSources}
         innerRef={videoRef}
-        autoPlay
+        autoPlay={shouldPlay}
         loop
         muted
         playsInline
-        preload="auto"
+        preload={resolvedPreload}
         onLoadedMetadata={syncPlaybackState}
         onCanPlay={syncPlaybackState}
         className={className}
@@ -240,11 +230,11 @@ export function SmartBackgroundVideo({
     <video
       ref={videoRef}
       src={safeSrc}
-      autoPlay
+      autoPlay={shouldPlay}
       loop
       muted
       playsInline
-      preload="auto"
+      preload={resolvedPreload}
       onLoadedMetadata={syncPlaybackState}
       onCanPlay={syncPlaybackState}
       className={className}
