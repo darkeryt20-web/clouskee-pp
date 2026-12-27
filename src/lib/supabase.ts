@@ -177,6 +177,12 @@ export interface EntryGifCustomization {
   snow_trail_length: number;
   snow_flake_size: number;
   snow_burst_count: number;
+  use_discord_avatar: boolean;
+  discord_avatar_decoration: boolean;
+  avatar_url: string | null;
+  avatar_decoration_url: string | null;
+  discord_sync_hash: string | null;
+  discord_synced_at: string | null;
 }
 
 export const DEFAULT_ENTRY_GIF_CUSTOMIZATION: EntryGifCustomization = {
@@ -193,6 +199,12 @@ export const DEFAULT_ENTRY_GIF_CUSTOMIZATION: EntryGifCustomization = {
   snow_trail_length: SNOW_TRAIL_LENGTH_DEFAULT,
   snow_flake_size: SNOW_FLAKE_SIZE_DEFAULT,
   snow_burst_count: SNOW_BURST_COUNT_DEFAULT,
+  use_discord_avatar: false,
+  discord_avatar_decoration: false,
+  avatar_url: null,
+  avatar_decoration_url: null,
+  discord_sync_hash: null,
+  discord_synced_at: null,
 };
 
 function coerceFiniteEntryNumber(
@@ -324,6 +336,27 @@ export function sanitizeEntryGifCustomization(
     snow_trail_length: clampSnowTrailLength(input?.snow_trail_length),
     snow_flake_size: clampSnowFlakeSize(input?.snow_flake_size),
     snow_burst_count: clampSnowBurstCount(input?.snow_burst_count),
+    use_discord_avatar: Boolean(input?.use_discord_avatar),
+    discord_avatar_decoration: Boolean(input?.discord_avatar_decoration),
+    avatar_url:
+      typeof input?.avatar_url === 'string' && input.avatar_url.trim()
+        ? sanitizeExternalUrl(input.avatar_url)
+        : null,
+    avatar_decoration_url:
+      typeof input?.avatar_decoration_url === 'string' &&
+      input.avatar_decoration_url.trim()
+        ? sanitizeExternalUrl(input.avatar_decoration_url)
+        : null,
+    discord_sync_hash:
+      typeof input?.discord_sync_hash === 'string' &&
+      input.discord_sync_hash.trim()
+        ? input.discord_sync_hash.trim()
+        : null,
+    discord_synced_at:
+      typeof input?.discord_synced_at === 'string' &&
+      input.discord_synced_at.trim()
+        ? input.discord_synced_at.trim()
+        : null,
   };
 }
 
@@ -358,6 +391,12 @@ export interface ProfileRecord {
   discord_global_name: string | null;
   discord_avatar: string | null;
   discord_avatar_decoration: string | null;
+  use_discord_avatar?: boolean | null;
+  discord_avatar_decoration_enabled?: boolean | null;
+  discord_sync_hash?: string | null;
+  discord_synced_at?: string | null;
+  synced_discord_avatar_url?: string | null;
+  synced_discord_decoration_url?: string | null;
   discord_activity?: DiscordActivityData | string | null;
   discord_activity_enabled?: boolean | null;
   discord_activity_position?: MusicCardPosition | null;
@@ -484,6 +523,12 @@ const PROTECTED_PROFILE_KEYS = new Set<string>([
   'snow_trail_length',
   'snow_flake_size',
   'snow_burst_count',
+  'use_discord_avatar',
+  'discord_avatar_decoration_enabled',
+  'discord_sync_hash',
+  'discord_synced_at',
+  'synced_discord_avatar_url',
+  'synced_discord_decoration_url',
 ]);
 
 const URL_PROFILE_KEYS = [
@@ -1337,6 +1382,12 @@ const ENTRY_GIF_EXTENDED_ONLY_COLUMN_SET = new Set<string>([
   'snow_trail_length',
   'snow_flake_size',
   'snow_burst_count',
+  'use_discord_avatar',
+  'discord_avatar_decoration',
+  'avatar_url',
+  'avatar_decoration_url',
+  'discord_sync_hash',
+  'discord_synced_at',
 ]);
 
 const ENTRY_GIF_SELECT_COLUMN_LIST = [
@@ -1353,6 +1404,12 @@ const ENTRY_GIF_SELECT_COLUMN_LIST = [
   'snow_trail_length',
   'snow_flake_size',
   'snow_burst_count',
+  'use_discord_avatar',
+  'discord_avatar_decoration',
+  'avatar_url',
+  'avatar_decoration_url',
+  'discord_sync_hash',
+  'discord_synced_at',
 ] as const;
 
 function dedupeSelectColumns(cols: readonly string[] | string): string {
@@ -1424,6 +1481,16 @@ function parseEntryGifRow(input: unknown): EntryGifCustomization {
       ? sanitizeExternalUrl(row.entry_gif_url)
       : null;
 
+  const rawSyncedAvatarUrl =
+    typeof row.avatar_url === 'string' && row.avatar_url.trim()
+      ? sanitizeExternalUrl(row.avatar_url)
+      : null;
+  const rawSyncedDecoUrl =
+    typeof row.avatar_decoration_url === 'string' &&
+    row.avatar_decoration_url.trim()
+      ? sanitizeExternalUrl(row.avatar_decoration_url)
+      : null;
+
   return {
     entry_gif_enabled: row.entry_gif_enabled === true,
     entry_gif_url: rawUrl,
@@ -1440,6 +1507,59 @@ function parseEntryGifRow(input: unknown): EntryGifCustomization {
     snow_trail_length: clampSnowTrailLength(row.snow_trail_length),
     snow_flake_size: clampSnowFlakeSize(row.snow_flake_size),
     snow_burst_count: clampSnowBurstCount(row.snow_burst_count),
+    use_discord_avatar: row.use_discord_avatar === true,
+    discord_avatar_decoration: row.discord_avatar_decoration === true,
+    avatar_url: rawSyncedAvatarUrl,
+    avatar_decoration_url: rawSyncedDecoUrl,
+    discord_sync_hash:
+      typeof row.discord_sync_hash === 'string' && row.discord_sync_hash.trim()
+        ? row.discord_sync_hash.trim()
+        : null,
+    discord_synced_at:
+      typeof row.discord_synced_at === 'string' && row.discord_synced_at.trim()
+        ? row.discord_synced_at.trim()
+        : null,
+  };
+}
+
+export function mergeCustomizationIntoProfile(
+  profile: ProfileRecord,
+  customization: EntryGifCustomization,
+): ProfileRecord {
+  const {
+    avatar_url: syncedAvatarUrl,
+    avatar_decoration_url: syncedDecorationUrl,
+    discord_avatar_decoration: useDiscordDecoration,
+    use_discord_avatar: useDiscordAvatar,
+    discord_sync_hash: discordSyncHash,
+    discord_synced_at: discordSyncedAt,
+    ...entryAndCursorFields
+  } = customization;
+
+  const hasBeenSynced = Boolean(discordSyncedAt);
+  const resolvedAvatarUrl = useDiscordAvatar
+    ? hasBeenSynced || syncedAvatarUrl !== null
+      ? syncedAvatarUrl
+      : profile.discord_avatar ?? profile.avatar_url ?? null
+    : profile.avatar_url;
+
+  const resolvedDecorationUrl = useDiscordDecoration
+    ? hasBeenSynced || syncedDecorationUrl !== null
+      ? syncedDecorationUrl
+      : profile.discord_avatar_decoration ?? profile.avatar_decoration_url ?? null
+    : profile.avatar_decoration_url;
+
+  return {
+    ...profile,
+    ...entryAndCursorFields,
+    use_discord_avatar: useDiscordAvatar,
+    discord_avatar_decoration_enabled: useDiscordDecoration,
+    discord_sync_hash: discordSyncHash,
+    discord_synced_at: discordSyncedAt,
+    synced_discord_avatar_url: syncedAvatarUrl,
+    synced_discord_decoration_url: syncedDecorationUrl,
+    avatar_url: resolvedAvatarUrl,
+    avatar_decoration_url: resolvedDecorationUrl,
   };
 }
 
@@ -1861,6 +1981,8 @@ export async function saveEntryGifCustomization(
     snow_trail_length: clampSnowTrailLength(safePayload.snow_trail_length),
     snow_flake_size: clampSnowFlakeSize(safePayload.snow_flake_size),
     snow_burst_count: clampSnowBurstCount(safePayload.snow_burst_count),
+    use_discord_avatar: Boolean(safePayload.use_discord_avatar),
+    discord_avatar_decoration: Boolean(safePayload.discord_avatar_decoration),
   });
 
   let activeFields: Record<string, unknown> = extendedEntryGifFields;

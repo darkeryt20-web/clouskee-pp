@@ -127,6 +127,14 @@ import {
   parseDiscordActivity,
 } from '../components/DiscordActivityCard';
 import {useRealtimeDiscordActivity} from '../hooks/useRealtimeDiscordActivity';
+import {
+  UserCustomizationsRealtimePatch,
+  useRealtimeUserCustomizations,
+} from '../hooks/useRealtimeUserCustomizations';
+import {
+  DiscordAvatarSyncResponse,
+  useDiscordAvatarSync,
+} from '../hooks/useDiscordAvatarSync';
 import {CURSOR_STYLES} from '../components/CustomCursorLayer';
 import {
   getPresetMeta,
@@ -331,6 +339,17 @@ export function DashboardPage() {
   const [copied, setCopied] = useState(false);
   const [verifiedIsAdmin, setVerifiedIsAdmin] = useState(false);
   const [showCursorUpgradePrompt, setShowCursorUpgradePrompt] = useState(false);
+  const [useDiscordAvatar, setUseDiscordAvatar] = useState(false);
+  const [discordAvatarDecoration, setDiscordAvatarDecoration] =
+    useState(false);
+  const [syncedDiscordAvatarUrl, setSyncedDiscordAvatarUrl] = useState<
+    string | null
+  >(null);
+  const [syncedDiscordDecorationUrl, setSyncedDiscordDecorationUrl] = useState<
+    string | null
+  >(null);
+  const [discordSyncedAt, setDiscordSyncedAt] = useState<string | null>(null);
+  const [syncingDiscordAvatar, setSyncingDiscordAvatar] = useState(false);
   const hydratedProfileIdRef = useRef<string | null>(null);
   const lastSavedEntryGifRef = useRef<{
     entry_gif_enabled: boolean;
@@ -345,6 +364,8 @@ export function DashboardPage() {
     snow_trail_length: number;
     snow_flake_size: number;
     snow_burst_count: number;
+    use_discord_avatar: boolean;
+    discord_avatar_decoration: boolean;
   }>({
     entry_gif_enabled: false,
     entry_gif_url: '',
@@ -358,6 +379,8 @@ export function DashboardPage() {
     snow_trail_length: SNOW_TRAIL_LENGTH_DEFAULT,
     snow_flake_size: SNOW_FLAKE_SIZE_DEFAULT,
     snow_burst_count: SNOW_BURST_COUNT_DEFAULT,
+    use_discord_avatar: false,
+    discord_avatar_decoration: false,
   });
 
   useEffect(() => {
@@ -477,6 +500,7 @@ export function DashboardPage() {
   }, [activeProfile, activeProfile?.discord_activity]);
 
   // Load Entry GIF & Cursor Effect settings exclusively from `user_customizations`
+  // Load Entry GIF, Cursor Effect & Discord Avatar Auto-Sync settings from `user_customizations`
   useEffect(() => {
     if (!activeProfile?.id) {
       setEntryGifEnabled(false);
@@ -491,6 +515,11 @@ export function DashboardPage() {
       setSnowTrailLength(SNOW_TRAIL_LENGTH_DEFAULT);
       setSnowFlakeSize(SNOW_FLAKE_SIZE_DEFAULT);
       setSnowBurstCount(SNOW_BURST_COUNT_DEFAULT);
+      setUseDiscordAvatar(false);
+      setDiscordAvatarDecoration(false);
+      setSyncedDiscordAvatarUrl(null);
+      setSyncedDiscordDecorationUrl(null);
+      setDiscordSyncedAt(null);
       lastSavedEntryGifRef.current = {
         entry_gif_enabled: false,
         entry_gif_url: '',
@@ -504,6 +533,8 @@ export function DashboardPage() {
         snow_trail_length: SNOW_TRAIL_LENGTH_DEFAULT,
         snow_flake_size: SNOW_FLAKE_SIZE_DEFAULT,
         snow_burst_count: SNOW_BURST_COUNT_DEFAULT,
+        use_discord_avatar: false,
+        discord_avatar_decoration: false,
       };
       return;
     }
@@ -536,6 +567,9 @@ export function DashboardPage() {
         const nextSnowBurstCount = clampSnowBurstCount(
           res.data.snow_burst_count,
         );
+        const nextUseDiscordAvatar = res.data.use_discord_avatar === true;
+        const nextDiscordAvatarDecoration =
+          res.data.discord_avatar_decoration === true;
 
         setEntryGifEnabled(nextEnabled);
         setEntryGifUrl(nextUrl);
@@ -549,6 +583,11 @@ export function DashboardPage() {
         setSnowTrailLength(nextSnowTrailLength);
         setSnowFlakeSize(nextSnowFlakeSize);
         setSnowBurstCount(nextSnowBurstCount);
+        setUseDiscordAvatar(nextUseDiscordAvatar);
+        setDiscordAvatarDecoration(nextDiscordAvatarDecoration);
+        setSyncedDiscordAvatarUrl(res.data.avatar_url ?? null);
+        setSyncedDiscordDecorationUrl(res.data.avatar_decoration_url ?? null);
+        setDiscordSyncedAt(res.data.discord_synced_at ?? null);
         lastSavedEntryGifRef.current = {
           entry_gif_enabled: nextEnabled,
           entry_gif_url: nextUrl,
@@ -562,6 +601,8 @@ export function DashboardPage() {
           snow_trail_length: nextSnowTrailLength,
           snow_flake_size: nextSnowFlakeSize,
           snow_burst_count: nextSnowBurstCount,
+          use_discord_avatar: nextUseDiscordAvatar,
+          discord_avatar_decoration: nextDiscordAvatarDecoration,
         };
       },
     );
@@ -570,6 +611,53 @@ export function DashboardPage() {
       cancelled = true;
     };
   }, [activeProfile?.id, activeProfile?.discord_id]);
+
+  const handleRealtimeCustomizationPatch = useCallback(
+    (patch: UserCustomizationsRealtimePatch) => {
+      if ('avatar_url' in patch) {
+        setSyncedDiscordAvatarUrl(patch.avatar_url ?? null);
+      }
+      if ('avatar_decoration_url' in patch) {
+        setSyncedDiscordDecorationUrl(patch.avatar_decoration_url ?? null);
+      }
+      if (patch.discord_synced_at !== undefined) {
+        setDiscordSyncedAt(patch.discord_synced_at);
+      }
+    },
+    [],
+  );
+
+  useRealtimeUserCustomizations({
+    profileId: activeProfile?.id ?? null,
+    onUpdate: handleRealtimeCustomizationPatch,
+  });
+
+  const handleDiscordAvatarSynced = useCallback(
+    (result: DiscordAvatarSyncResponse) => {
+      if (!result.ok) return;
+      if (result.updated) {
+        if (result.avatar_url !== undefined) {
+          setSyncedDiscordAvatarUrl(result.avatar_url);
+        }
+        if (result.avatar_decoration_url !== undefined) {
+          setSyncedDiscordDecorationUrl(result.avatar_decoration_url);
+        }
+      }
+      if (result.discord_synced_at !== undefined) {
+        setDiscordSyncedAt(result.discord_synced_at);
+      }
+    },
+    [],
+  );
+
+  const {syncNow: syncDiscordAvatarNow} = useDiscordAvatarSync({
+    profileId: activeProfile?.id ?? null,
+    discordId: activeProfile?.discord_id ?? null,
+    useDiscordAvatar,
+    discordAvatarDecoration,
+    discordSyncedAt,
+    onSynced: handleDiscordAvatarSynced,
+  });
 
   // Re-verify Admin permission directly against Supabase profiles
   useEffect(() => {
@@ -683,7 +771,21 @@ export function DashboardPage() {
       lightning_cursor_enabled: activePreviewCursorEffect === 'lightning',
       lightning_cursor_color: lightningCursorColor,
       lightning_trail_length: lightningTrailLength,
-      avatar_url: avatarUrl.trim() || null,
+      avatar_url: useDiscordAvatar
+        ? discordSyncedAt || syncedDiscordAvatarUrl !== null
+          ? syncedDiscordAvatarUrl
+          : (activeProfile.discord_avatar ?? (avatarUrl.trim() || null))
+        : (avatarUrl.trim() || null),
+      avatar_decoration_url: discordAvatarDecoration
+        ? discordSyncedAt || syncedDiscordDecorationUrl !== null
+          ? syncedDiscordDecorationUrl
+          : (activeProfile.discord_avatar_decoration ??
+            activeProfile.avatar_decoration_url ??
+            null)
+        : activeProfile.avatar_decoration_url,
+      use_discord_avatar: useDiscordAvatar,
+      discord_avatar_decoration_enabled: discordAvatarDecoration,
+      discord_synced_at: discordSyncedAt,
       bio,
       typewriter_enabled: typewriterEnabled,
       typewriter_texts: typewriterTexts,
@@ -750,6 +852,11 @@ export function DashboardPage() {
     lightningCursorColor,
     lightningTrailLength,
     avatarUrl,
+    useDiscordAvatar,
+    discordAvatarDecoration,
+    syncedDiscordAvatarUrl,
+    syncedDiscordDecorationUrl,
+    discordSyncedAt,
     bio,
     typewriterEnabled,
     typewriterTexts,
@@ -968,6 +1075,8 @@ export function DashboardPage() {
           snow_trail_length: nextSnowTrailLength,
           snow_flake_size: nextSnowFlakeSize,
           snow_burst_count: nextSnowBurstCount,
+          use_discord_avatar: useDiscordAvatar,
+          discord_avatar_decoration: discordAvatarDecoration,
         },
         getSessionIdentity(),
       );
@@ -987,6 +1096,8 @@ export function DashboardPage() {
         snow_trail_length: nextSnowTrailLength,
         snow_flake_size: nextSnowFlakeSize,
         snow_burst_count: nextSnowBurstCount,
+        use_discord_avatar: useDiscordAvatar,
+        discord_avatar_decoration: discordAvatarDecoration,
       };
     }
   };
@@ -1166,6 +1277,7 @@ export function DashboardPage() {
         await updateOwnProfile({music_cover: secureUrl});
       } else if (target === 'avatar') {
         setAvatarUrl(secureUrl);
+        setUseDiscordAvatar(false);
         await updateOwnProfile({avatar_url: secureUrl});
       } else if (target === 'cursor') {
         setCustomCursorUrl(secureUrl);
@@ -1204,6 +1316,8 @@ export function DashboardPage() {
             snow_trail_length: nextSnowTrailLength,
             snow_flake_size: nextSnowFlakeSize,
             snow_burst_count: nextSnowBurstCount,
+            use_discord_avatar: useDiscordAvatar,
+            discord_avatar_decoration: discordAvatarDecoration,
           },
           getSessionIdentity(),
         );
@@ -1223,6 +1337,8 @@ export function DashboardPage() {
           snow_trail_length: nextSnowTrailLength,
           snow_flake_size: nextSnowFlakeSize,
           snow_burst_count: nextSnowBurstCount,
+          use_discord_avatar: useDiscordAvatar,
+          discord_avatar_decoration: discordAvatarDecoration,
         };
       }
       setSaveMessage(
@@ -1254,6 +1370,32 @@ export function DashboardPage() {
       setErrorMessage(
         err instanceof Error ? err.message : 'Unable to start Discord sync.',
       );
+    }
+  };
+
+  const handleManualAvatarSync = async () => {
+    if (!activeProfile?.discord_id) {
+      handleSyncDiscord();
+      return;
+    }
+    setErrorMessage('');
+    setSaveMessage('');
+    setSyncingDiscordAvatar(true);
+    try {
+      const res = await syncDiscordAvatarNow(true);
+      if (!res?.ok) {
+        setErrorMessage(
+          'Unable to sync Discord avatar automatically right now. Verify bot token settings or re-link via Discord.',
+        );
+        return;
+      }
+      setSaveMessage(
+        res.updated
+          ? 'Synced latest Discord avatar and decoration.'
+          : 'Discord avatar and decoration are already up to date.',
+      );
+    } finally {
+      setSyncingDiscordAvatar(false);
     }
   };
 
@@ -1515,7 +1657,14 @@ export function DashboardPage() {
       nextCursorEffect !== lastSavedEntryGifRef.current.cursor_effect ||
       nextSnowTrailLength !== lastSavedEntryGifRef.current.snow_trail_length ||
       nextSnowFlakeSize !== lastSavedEntryGifRef.current.snow_flake_size ||
-      nextSnowBurstCount !== lastSavedEntryGifRef.current.snow_burst_count;
+      nextSnowBurstCount !== lastSavedEntryGifRef.current.snow_burst_count ||
+      useDiscordAvatar !== lastSavedEntryGifRef.current.use_discord_avatar ||
+      discordAvatarDecoration !==
+        lastSavedEntryGifRef.current.discord_avatar_decoration;
+
+    const disabledDecorationSinceLastSave =
+      lastSavedEntryGifRef.current.discord_avatar_decoration &&
+      !discordAvatarDecoration;
 
     setSaving(true);
     try {
@@ -1537,6 +1686,9 @@ export function DashboardPage() {
         lightning_cursor_color: cleanLightningColor,
         lightning_trail_length: lightningTrailLength,
         avatar_url: safeAvatar,
+        ...(disabledDecorationSinceLastSave
+          ? {avatar_decoration_url: null}
+          : {}),
         bio: bio.trim(),
         typewriter_enabled: typewriterEnabled,
         typewriter_texts: cleanedTypewriterLines,
@@ -1593,6 +1745,8 @@ export function DashboardPage() {
             snow_trail_length: nextSnowTrailLength,
             snow_flake_size: nextSnowFlakeSize,
             snow_burst_count: nextSnowBurstCount,
+            use_discord_avatar: useDiscordAvatar,
+            discord_avatar_decoration: discordAvatarDecoration,
           },
           getSessionIdentity(),
         );
@@ -1612,7 +1766,16 @@ export function DashboardPage() {
           snow_trail_length: nextSnowTrailLength,
           snow_flake_size: nextSnowFlakeSize,
           snow_burst_count: nextSnowBurstCount,
+          use_discord_avatar: useDiscordAvatar,
+          discord_avatar_decoration: discordAvatarDecoration,
         };
+      }
+
+      if (
+        (useDiscordAvatar || discordAvatarDecoration) &&
+        activeProfile.discord_id
+      ) {
+        void syncDiscordAvatarNow(false);
       }
 
       setSaveMessage('All profile changes saved and published.');
@@ -1843,7 +2006,11 @@ export function DashboardPage() {
                       <div className="flex items-center justify-between gap-2.5 rounded-xl bg-[#07030d] border border-purple-500/25 px-3 py-2">
                         <div className="flex items-center gap-2.5 min-w-0">
                           <SmartImage
-                            src={avatarUrl}
+                            src={
+                              useDiscordAvatar
+                                ? (liveDraftProfile?.avatar_url ?? '')
+                                : avatarUrl
+                            }
                             alt="Avatar preview"
                             width={64}
                             height={64}
@@ -1855,9 +2022,13 @@ export function DashboardPage() {
                             }
                           />
                           <span className="text-xs font-medium text-slate-200 truncate">
-                            {avatarUrl.trim()
-                              ? 'Image uploaded'
-                              : 'No file selected'}
+                            {useDiscordAvatar
+                              ? liveDraftProfile?.avatar_url
+                                ? 'Discord avatar synced'
+                                : 'No Discord avatar in DB'
+                              : avatarUrl.trim()
+                                ? 'Image uploaded'
+                                : 'No file selected'}
                           </span>
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
@@ -1905,6 +2076,79 @@ export function DashboardPage() {
                           />
                         </div>
                       )}
+                    </div>
+                  </div>
+
+                  {/* Discord Avatar & Decoration Auto-Sync Toggles */}
+                  <div className="rounded-xl bg-[#07030d]/80 border border-purple-500/20 p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <p className="text-xs font-semibold text-white">
+                          Auto-Sync Discord Avatar
+                        </p>
+                        <p className="text-[11px] text-slate-400">
+                          {hasDiscordLinked
+                            ? 'Automatically keep your profile avatar synced from your linked Discord account.'
+                            : 'Link Discord in Settings first to enable automatic avatar syncing.'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={useDiscordAvatar}
+                        aria-label="Auto-sync Discord avatar"
+                        disabled={!hasDiscordLinked}
+                        onClick={() => setUseDiscordAvatar((p) => !p)}
+                        className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${
+                          !hasDiscordLinked
+                            ? 'bg-slate-800 opacity-50 cursor-not-allowed'
+                            : useDiscordAvatar
+                              ? 'bg-indigo-500 cursor-pointer'
+                              : 'bg-slate-700 cursor-pointer'
+                        }`}
+                      >
+                        <span
+                          className={`block w-5 h-5 rounded-full bg-white transition-transform ${
+                            useDiscordAvatar ? 'translate-x-5' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    </div>
+
+                    <div className="pt-2.5 border-t border-purple-500/15 flex items-center justify-between gap-3">
+                      <div>
+                        <p className="text-xs font-semibold text-white">
+                          Auto-Sync Discord Avatar Decoration
+                        </p>
+                        <p className="text-[11px] text-slate-400">
+                          {hasDiscordLinked
+                            ? 'Automatically sync your Nitro / Discord avatar decoration ring.'
+                            : 'Link Discord in Settings first to enable decoration syncing.'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={discordAvatarDecoration}
+                        aria-label="Auto-sync Discord avatar decoration"
+                        disabled={!hasDiscordLinked}
+                        onClick={() => setDiscordAvatarDecoration((p) => !p)}
+                        className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${
+                          !hasDiscordLinked
+                            ? 'bg-slate-800 opacity-50 cursor-not-allowed'
+                            : discordAvatarDecoration
+                              ? 'bg-indigo-500 cursor-pointer'
+                              : 'bg-slate-700 cursor-pointer'
+                        }`}
+                      >
+                        <span
+                          className={`block w-5 h-5 rounded-full bg-white transition-transform ${
+                            discordAvatarDecoration
+                              ? 'translate-x-5'
+                              : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
                     </div>
                   </div>
 
@@ -4418,75 +4662,147 @@ export function DashboardPage() {
                   </div>
 
                   {/* Discord Connection */}
-                  <div className="rounded-xl bg-[#07030d]/85 border border-purple-500/20 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                    <div className="flex items-start gap-3">
-                      <div className="w-10 h-10 rounded-xl bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center shrink-0 text-indigo-300">
-                        <MessageCircle className="w-4 h-4" />
-                      </div>
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <h3 className="text-sm font-bold text-white">
-                            Discord &amp; Avatar Decoration
-                          </h3>
-                          {hasDiscordLinked ? (
-                            <span className="rounded-full bg-indigo-500/15 border border-indigo-400/30 px-2 py-0.5 text-[10px] font-semibold text-indigo-200">
-                              Connected
-                            </span>
-                          ) : (
-                            <span className="rounded-full bg-slate-800 border border-slate-700 px-2 py-0.5 text-[10px] font-semibold text-slate-400">
-                              Not Linked
-                            </span>
-                          )}
+                  <div className="rounded-xl bg-[#07030d]/85 border border-purple-500/20 p-4 space-y-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div className="flex items-start gap-3">
+                        <div className="w-10 h-10 rounded-xl bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center shrink-0 text-indigo-300">
+                          <MessageCircle className="w-4 h-4" />
                         </div>
-                        <p className="mt-1 text-xs text-slate-400">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <h3 className="text-sm font-bold text-white">
+                              Discord &amp; Avatar Decoration
+                            </h3>
+                            {hasDiscordLinked ? (
+                              <span className="rounded-full bg-indigo-500/15 border border-indigo-400/30 px-2 py-0.5 text-[10px] font-semibold text-indigo-200">
+                                Connected
+                              </span>
+                            ) : (
+                              <span className="rounded-full bg-slate-800 border border-slate-700 px-2 py-0.5 text-[10px] font-semibold text-slate-400">
+                                Not Linked
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-1 text-xs text-slate-400">
+                            {hasDiscordLinked ? (
+                              <>
+                                Linked as{' '}
+                                <span className="font-mono text-purple-300">
+                                  @
+                                  {activeProfile.discord_username ||
+                                    activeProfile.discord_global_name}
+                                </span>{' '}
+                                (ID:{' '}
+                                <span className="font-mono text-indigo-300">
+                                  {activeProfile.discord_id}
+                                </span>
+                                ). Auto-sync keeps your avatar and decoration fresh automatically.
+                              </>
+                            ) : (
+                              'Link Discord OAuth2 to save your Discord ID, identity, animated avatar, and Nitro decoration.'
+                            )}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('discord')}
+                          className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#160b29] hover:bg-[#1f1038] border border-purple-500/30 px-3.5 py-2.5 text-xs font-semibold text-purple-200 transition-colors cursor-pointer"
+                        >
+                          <span>Activity Settings</span>
+                        </button>
+
+                        {hasDiscordLinked && (
+                          <button
+                            type="button"
+                            disabled={syncingDiscordAvatar}
+                            onClick={handleManualAvatarSync}
+                            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600/85 hover:bg-emerald-600 disabled:opacity-60 border border-emerald-400/35 px-3.5 py-2.5 text-xs font-semibold text-white transition-colors cursor-pointer"
+                          >
+                            {syncingDiscordAvatar ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <RefreshCw className="w-3.5 h-3.5" />
+                            )}
+                            <span>Sync Now</span>
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={handleSyncDiscord}
+                          className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#4f46e5]/90 hover:bg-[#4f46e5] border border-indigo-400/35 px-4 py-2.5 text-xs font-semibold text-white transition-colors cursor-pointer"
+                        >
                           {hasDiscordLinked ? (
                             <>
-                              Linked as{' '}
-                              <span className="font-mono text-purple-300">
-                                @
-                                {activeProfile.discord_username ||
-                                  activeProfile.discord_global_name}
-                              </span>{' '}
-                              (ID:{' '}
-                              <span className="font-mono text-indigo-300">
-                                {activeProfile.discord_id}
-                              </span>
-                              ). Re-sync anytime without losing custom edits.
+                              <RefreshCw className="w-3.5 h-3.5" />
+                              <span>Re-Link OAuth</span>
                             </>
                           ) : (
-                            'Link Discord OAuth2 to save your Discord ID, identity, animated avatar, and Nitro decoration.'
+                            <>
+                              <MessageCircle className="w-3.5 h-3.5" />
+                              <span>Link Discord</span>
+                            </>
                           )}
-                        </p>
+                        </button>
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('discord')}
-                        className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#160b29] hover:bg-[#1f1038] border border-purple-500/30 px-3.5 py-2.5 text-xs font-semibold text-purple-200 transition-colors cursor-pointer"
-                      >
-                        <span>Activity Settings</span>
-                      </button>
+                    {hasDiscordLinked && (
+                      <div className="pt-3 border-t border-purple-500/15 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="flex items-center justify-between gap-3 rounded-lg bg-[#0b0615] border border-purple-500/15 px-3 py-2.5">
+                          <span className="text-xs font-medium text-slate-200">
+                            Use Discord Avatar
+                          </span>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={useDiscordAvatar}
+                            onClick={() => setUseDiscordAvatar((p) => !p)}
+                            className={`w-10 h-5.5 rounded-full transition-colors p-0.5 cursor-pointer shrink-0 ${
+                              useDiscordAvatar ? 'bg-indigo-500' : 'bg-slate-700'
+                            }`}
+                          >
+                            <span
+                              className={`block w-4.5 h-4.5 rounded-full bg-white transition-transform ${
+                                useDiscordAvatar
+                                  ? 'translate-x-4.5'
+                                  : 'translate-x-0'
+                              }`}
+                            />
+                          </button>
+                        </div>
 
-                      <button
-                        type="button"
-                        onClick={handleSyncDiscord}
-                        className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#4f46e5]/90 hover:bg-[#4f46e5] border border-indigo-400/35 px-4 py-2.5 text-xs font-semibold text-white transition-colors cursor-pointer"
-                      >
-                        {hasDiscordLinked ? (
-                          <>
-                            <RefreshCw className="w-3.5 h-3.5" />
-                            <span>Re-Sync Discord</span>
-                          </>
-                        ) : (
-                          <>
-                            <MessageCircle className="w-3.5 h-3.5" />
-                            <span>Link Discord</span>
-                          </>
-                        )}
-                      </button>
-                    </div>
+                        <div className="flex items-center justify-between gap-3 rounded-lg bg-[#0b0615] border border-purple-500/15 px-3 py-2.5">
+                          <span className="text-xs font-medium text-slate-200">
+                            Use Avatar Decoration
+                          </span>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={discordAvatarDecoration}
+                            onClick={() =>
+                              setDiscordAvatarDecoration((p) => !p)
+                            }
+                            className={`w-10 h-5.5 rounded-full transition-colors p-0.5 cursor-pointer shrink-0 ${
+                              discordAvatarDecoration
+                                ? 'bg-indigo-500'
+                                : 'bg-slate-700'
+                            }`}
+                          >
+                            <span
+                              className={`block w-4.5 h-4.5 rounded-full bg-white transition-transform ${
+                                discordAvatarDecoration
+                                  ? 'translate-x-4.5'
+                                  : 'translate-x-0'
+                              }`}
+                            />
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}

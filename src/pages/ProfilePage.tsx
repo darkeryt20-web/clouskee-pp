@@ -8,11 +8,20 @@ import {
   fetchEntryGifCustomization,
   getProfileByUsername,
   isSupabaseConfigured,
+  mergeCustomizationIntoProfile,
   ProfileRecord,
   recordUniqueProfileView,
 } from '../lib/supabase';
 import {ProfileView} from '../components/ProfileView';
 import {useRealtimeDiscordActivity} from '../hooks/useRealtimeDiscordActivity';
+import {
+  UserCustomizationsRealtimePatch,
+  useRealtimeUserCustomizations,
+} from '../hooks/useRealtimeUserCustomizations';
+import {
+  DiscordAvatarSyncResponse,
+  useDiscordAvatarSync,
+} from '../hooks/useDiscordAvatarSync';
 
 export function ProfilePage() {
   const {username = ''} = useParams<{username: string}>();
@@ -32,6 +41,106 @@ export function ProfilePage() {
   useRealtimeDiscordActivity({
     profileId: profile?.id ?? null,
     onUpdate: handleRealtimeDiscordUpdate,
+  });
+
+  const handleRealtimeCustomizationUpdate = useCallback(
+    (patch: UserCustomizationsRealtimePatch) => {
+      setProfile((prev) => {
+        if (!prev) return prev;
+        const nextUseAvatar =
+          typeof patch.use_discord_avatar === 'boolean'
+            ? patch.use_discord_avatar
+            : Boolean(prev.use_discord_avatar);
+        const nextUseDeco =
+          typeof patch.discord_avatar_decoration === 'boolean'
+            ? patch.discord_avatar_decoration
+            : Boolean(prev.discord_avatar_decoration_enabled);
+
+        const nextSyncedAvatar =
+          'avatar_url' in patch
+            ? (patch.avatar_url ?? null)
+            : (prev.synced_discord_avatar_url ?? null);
+        const nextSyncedDeco =
+          'avatar_decoration_url' in patch
+            ? (patch.avatar_decoration_url ?? null)
+            : (prev.synced_discord_decoration_url ?? null);
+
+        return {
+          ...prev,
+          use_discord_avatar: nextUseAvatar,
+          discord_avatar_decoration_enabled: nextUseDeco,
+          synced_discord_avatar_url: nextSyncedAvatar,
+          synced_discord_decoration_url: nextSyncedDeco,
+          ...(patch.discord_sync_hash !== undefined
+            ? {discord_sync_hash: patch.discord_sync_hash}
+            : {}),
+          ...(patch.discord_synced_at !== undefined
+            ? {discord_synced_at: patch.discord_synced_at}
+            : {}),
+          ...(nextUseAvatar && 'avatar_url' in patch
+            ? {avatar_url: nextSyncedAvatar}
+            : {}),
+          ...(nextUseDeco && 'avatar_decoration_url' in patch
+            ? {avatar_decoration_url: nextSyncedDeco}
+            : {}),
+        };
+      });
+    },
+    [],
+  );
+
+  useRealtimeUserCustomizations({
+    profileId: profile?.id ?? null,
+    onUpdate: handleRealtimeCustomizationUpdate,
+  });
+
+  const handleAutoSyncedDiscordAvatar = useCallback(
+    (result: DiscordAvatarSyncResponse) => {
+      if (!result.ok) return;
+      setProfile((prev) => {
+        if (!prev) return prev;
+        const nextUseAvatar = Boolean(prev.use_discord_avatar);
+        const nextUseDeco = Boolean(prev.discord_avatar_decoration_enabled);
+        const hasNewValues =
+          result.updated ||
+          result.avatar_url !== undefined ||
+          result.avatar_decoration_url !== undefined;
+        const nextAvatarUrl = hasNewValues
+          ? (result.avatar_url ?? null)
+          : (prev.synced_discord_avatar_url ?? null);
+        const nextDecoUrl = hasNewValues
+          ? (result.avatar_decoration_url ?? null)
+          : (prev.synced_discord_decoration_url ?? null);
+
+        return {
+          ...prev,
+          synced_discord_avatar_url: nextAvatarUrl,
+          synced_discord_decoration_url: nextDecoUrl,
+          discord_sync_hash:
+            result.discord_sync_hash ?? prev.discord_sync_hash ?? null,
+          discord_synced_at:
+            result.discord_synced_at ?? prev.discord_synced_at ?? null,
+          ...(result.updated && nextUseAvatar
+            ? {avatar_url: nextAvatarUrl}
+            : {}),
+          ...(result.updated && nextUseDeco
+            ? {avatar_decoration_url: nextDecoUrl}
+            : {}),
+        };
+      });
+    },
+    [],
+  );
+
+  useDiscordAvatarSync({
+    profileId: profile?.id ?? null,
+    discordId: profile?.discord_id ?? null,
+    useDiscordAvatar: Boolean(profile?.use_discord_avatar),
+    discordAvatarDecoration: Boolean(
+      profile?.discord_avatar_decoration_enabled,
+    ),
+    discordSyncedAt: profile?.discord_synced_at ?? null,
+    onSynced: handleAutoSyncedDiscordAvatar,
   });
 
   useEffect(() => {
@@ -82,10 +191,7 @@ export function ProfilePage() {
         ? entryGifRes.data
         : DEFAULT_ENTRY_GIF_CUSTOMIZATION;
 
-      setProfile({
-        ...data,
-        ...entryGifFields,
-      });
+      setProfile(mergeCustomizationIntoProfile(data, entryGifFields));
       setLoading(false);
 
       // Strictly record at most 1 view per IP address exclusively on /:username
