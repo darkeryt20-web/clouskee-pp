@@ -133,6 +133,7 @@ import {
 } from '../hooks/useRealtimeUserCustomizations';
 import {
   DiscordAvatarSyncResponse,
+  formatDiscordSyncFailureMessage,
   useDiscordAvatarSync,
 } from '../hooks/useDiscordAvatarSync';
 import {CURSOR_STYLES} from '../components/CustomCursorLayer';
@@ -350,6 +351,7 @@ export function DashboardPage() {
   >(null);
   const [discordSyncedAt, setDiscordSyncedAt] = useState<string | null>(null);
   const [syncingDiscordAvatar, setSyncingDiscordAvatar] = useState(false);
+  const [discordSyncError, setDiscordSyncError] = useState<string>('');
   const hydratedProfileIdRef = useRef<string | null>(null);
   const lastSavedEntryGifRef = useRef<{
     entry_gif_enabled: boolean;
@@ -635,6 +637,7 @@ export function DashboardPage() {
   const handleDiscordAvatarSynced = useCallback(
     (result: DiscordAvatarSyncResponse) => {
       if (!result.ok) return;
+      setDiscordSyncError('');
       if (result.updated) {
         if (result.avatar_url !== undefined) {
           setSyncedDiscordAvatarUrl(result.avatar_url);
@@ -650,13 +653,33 @@ export function DashboardPage() {
     [],
   );
 
+  const handleDiscordAvatarSyncError = useCallback(
+    (result: DiscordAvatarSyncResponse) => {
+      const code = result.code || '';
+      const isImportantFailure =
+        code === 'missing_env' ||
+        code === 'discord_401_403_404' ||
+        code === 'supabase_rls_or_schema' ||
+        code === 'row_not_found' ||
+        result.status === 401 ||
+        result.status === 403;
+      if (!isImportantFailure) return;
+      const msg = formatDiscordSyncFailureMessage(result);
+      setDiscordSyncError(msg);
+      setErrorMessage(msg);
+    },
+    [],
+  );
+
   const {syncNow: syncDiscordAvatarNow} = useDiscordAvatarSync({
     profileId: activeProfile?.id ?? null,
+    userId: activeProfile?.firebase_uid ?? null,
     discordId: activeProfile?.discord_id ?? null,
     useDiscordAvatar,
     discordAvatarDecoration,
     discordSyncedAt,
     onSynced: handleDiscordAvatarSynced,
+    onError: handleDiscordAvatarSyncError,
   });
 
   // Re-verify Admin permission directly against Supabase profiles
@@ -1380,13 +1403,14 @@ export function DashboardPage() {
     }
     setErrorMessage('');
     setSaveMessage('');
+    setDiscordSyncError('');
     setSyncingDiscordAvatar(true);
     try {
       const res = await syncDiscordAvatarNow(true);
       if (!res?.ok) {
-        setErrorMessage(
-          'Unable to sync Discord avatar automatically right now. Verify bot token settings or re-link via Discord.',
-        );
+        const msg = formatDiscordSyncFailureMessage(res);
+        setDiscordSyncError(msg);
+        setErrorMessage(msg);
         return;
       }
       setSaveMessage(
@@ -2150,6 +2174,12 @@ export function DashboardPage() {
                         />
                       </button>
                     </div>
+
+                    {discordSyncError && (
+                      <p className="text-[11px] font-medium text-amber-300 bg-amber-950/40 border border-amber-500/30 rounded-lg px-3 py-2">
+                        {discordSyncError}
+                      </p>
+                    )}
                   </div>
 
                   {/* Bio */}

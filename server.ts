@@ -3,7 +3,7 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import {createServer as createViteServer} from 'vite';
-import {processDiscordAvatarSync} from './server/discordAvatarSync.ts';
+import {processDiscordAvatarSync} from './api/sync-discord-avatar.ts';
 
 async function startServer() {
   const app = express();

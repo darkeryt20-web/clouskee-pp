@@ -5,20 +5,28 @@ export interface DiscordAvatarSyncResponse {
   ok: boolean;
   updated: boolean;
   skipped?: boolean;
+  status?: number;
+  code?: string;
   reason?: string;
+  missing?: string[];
+  discord_status?: number;
+  supabase_status?: number;
   avatar_url?: string | null;
   avatar_decoration_url?: string | null;
   discord_sync_hash?: string | null;
   discord_synced_at?: string | null;
+  error?: string;
 }
 
 interface UseDiscordAvatarSyncOptions {
   profileId: string | null | undefined;
+  userId?: string | null | undefined;
   discordId: string | null | undefined;
   useDiscordAvatar: boolean;
   discordAvatarDecoration: boolean;
   discordSyncedAt: string | null | undefined;
   onSynced?: (result: DiscordAvatarSyncResponse) => void;
+  onError?: (result: DiscordAvatarSyncResponse) => void;
   cooldownMs?: number;
 }
 
@@ -59,8 +67,31 @@ function writeLastAttemptMs(profileId: string, timestampMs: number): void {
   }
 }
 
+export function formatDiscordSyncFailureMessage(
+  result: DiscordAvatarSyncResponse | null | undefined,
+): string {
+  if (!result) {
+    return 'Discord auto-sync failed (network_error). Use Sync Now or Re-Link OAuth as fallback.';
+  }
+  const codePart = result.code || (result.status ? `http_${result.status}` : 'sync_error');
+  const statusPart =
+    result.status && !codePart.includes(String(result.status))
+      ? `HTTP ${result.status}`
+      : '';
+  const missingPart =
+    Array.isArray(result.missing) && result.missing.length > 0
+      ? `Missing: ${result.missing.join(', ')}`
+      : '';
+  const detail = result.error || missingPart || '';
+  const prefix = statusPart ? `${codePart} / ${statusPart}` : codePart;
+  return detail
+    ? `Discord auto-sync failed (${prefix}): ${detail}`
+    : `Discord auto-sync failed (${prefix}).`;
+}
+
 export async function triggerDiscordAvatarSyncRequest(params: {
   profileId: string;
+  userId?: string | null;
   discordId?: string | null;
   force?: boolean;
 }): Promise<DiscordAvatarSyncResponse | null> {
@@ -87,7 +118,7 @@ export async function triggerDiscordAvatarSyncRequest(params: {
             headers.Authorization = `Bearer ${idToken}`;
           }
         } catch {
-          // Proceed without Firebase token (public profile trigger)
+          // Proceed without Firebase token (public profile / Discord-only session)
         }
       }
 
@@ -96,27 +127,70 @@ export async function triggerDiscordAvatarSyncRequest(params: {
         headers,
         body: JSON.stringify({
           profile_id: cleanProfileId,
+          ...(params.userId ? {user_id: params.userId} : {}),
           ...(params.discordId ? {discord_id: params.discordId} : {}),
           ...(params.force ? {force: true} : {}),
         }),
       });
 
-      const json = (await response
-        .json()
-        .catch(() => null)) as DiscordAvatarSyncResponse | null;
-      if (!response.ok || !json?.ok) {
-        return json;
+      const contentType = response.headers.get('content-type') || '';
+      const rawText = await response.text().catch(() => '');
+      let parsed: DiscordAvatarSyncResponse | null = null;
+      if (rawText && contentType.includes('application/json')) {
+        try {
+          parsed = JSON.parse(rawText) as DiscordAvatarSyncResponse;
+        } catch {
+          parsed = null;
+        }
+      } else if (rawText && rawText.trim().startsWith('{')) {
+        try {
+          parsed = JSON.parse(rawText) as DiscordAvatarSyncResponse;
+        } catch {
+          parsed = null;
+        }
       }
 
-      if (json.discord_synced_at) {
-        const parsedSynced = Date.parse(json.discord_synced_at);
+      if (!parsed) {
+        return {
+          ok: false,
+          updated: false,
+          status: response.status,
+          code: `http_${response.status}`,
+          error:
+            response.status === 404 || contentType.includes('text/html')
+              ? 'API route returned HTML/404 instead of JSON. Verify Vercel /api routing.'
+              : `Unexpected server response (${response.status}).`,
+        };
+      }
+
+      const normalized: DiscordAvatarSyncResponse = {
+        ...parsed,
+        status: response.status,
+      };
+
+      if (!response.ok || !normalized.ok) {
+        return {
+          ...normalized,
+          ok: false,
+          updated: false,
+          code: normalized.code || normalized.reason || `http_${response.status}`,
+        };
+      }
+
+      if (normalized.discord_synced_at) {
+        const parsedSynced = Date.parse(normalized.discord_synced_at);
         if (Number.isFinite(parsedSynced)) {
           writeLastAttemptMs(cleanProfileId, parsedSynced);
         }
       }
-      return json;
+      return normalized;
     } catch {
-      return null;
+      return {
+        ok: false,
+        updated: false,
+        code: 'network_error',
+        error: 'Unable to reach /api/sync-discord-avatar.',
+      };
     } finally {
       inFlightByProfile.delete(cleanProfileId);
     }
@@ -134,21 +208,28 @@ export async function triggerDiscordAvatarSyncRequest(params: {
  */
 export function useDiscordAvatarSync({
   profileId,
+  userId,
   discordId,
   useDiscordAvatar,
   discordAvatarDecoration,
   discordSyncedAt,
   onSynced,
+  onError,
   cooldownMs = DEFAULT_SYNC_COOLDOWN_MS,
 }: UseDiscordAvatarSyncOptions): {
   syncNow: (force?: boolean) => Promise<DiscordAvatarSyncResponse | null>;
 } {
-  const isSyncingRef = useRef(false);
+  const inFlightRef = useRef(false);
   const onSyncedRef = useRef(onSynced);
+  const onErrorRef = useRef(onError);
 
   useEffect(() => {
     onSyncedRef.current = onSynced;
   }, [onSynced]);
+
+  useEffect(() => {
+    onErrorRef.current = onError;
+  }, [onError]);
 
   const runSync = useCallback(
     async (force = false): Promise<DiscordAvatarSyncResponse | null> => {
@@ -158,7 +239,7 @@ export function useDiscordAvatarSync({
       if (!force && !useDiscordAvatar && !discordAvatarDecoration) {
         return null;
       }
-      if (isSyncingRef.current) {
+      if (inFlightRef.current) {
         return null;
       }
 
@@ -182,25 +263,29 @@ export function useDiscordAvatarSync({
         }
       }
 
-      isSyncingRef.current = true;
+      inFlightRef.current = true;
       writeLastAttemptMs(profileId, now);
 
       try {
         const result = await triggerDiscordAvatarSyncRequest({
           profileId,
+          userId,
           discordId,
           force,
         });
         if (result?.ok) {
           onSyncedRef.current?.(result);
+        } else if (result) {
+          onErrorRef.current?.(result);
         }
         return result;
       } finally {
-        isSyncingRef.current = false;
+        inFlightRef.current = false;
       }
     },
     [
       profileId,
+      userId,
       discordId,
       useDiscordAvatar,
       discordAvatarDecoration,

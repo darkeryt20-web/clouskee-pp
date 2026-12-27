@@ -134,6 +134,7 @@ export function ProfilePage() {
 
   useDiscordAvatarSync({
     profileId: profile?.id ?? null,
+    userId: profile?.firebase_uid ?? null,
     discordId: profile?.discord_id ?? null,
     useDiscordAvatar: Boolean(profile?.use_discord_avatar),
     discordAvatarDecoration: Boolean(

@@ -12,7 +12,7 @@
   ],
   "rewrites": [
     {
-      "source": "/((?!\\.well-known/|api/).*)",
+      "source": "/((?!\\.well-known(?:/|$)|api(?:/|$)).*)",
       "destination": "/index.html"
     }
   ]
