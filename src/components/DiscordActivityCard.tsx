@@ -432,9 +432,14 @@ export function DiscordActivityCard({
             <img
               src={activity.largeImage}
               alt={activity.largeText || activity.name}
-              className="w-full h-full rounded-xl object-cover"
+              className="w-full h-full rounded-xl object-cover select-none"
               loading="lazy"
               decoding="async"
+              draggable={false}
+              onDragStart={(e) => e.preventDefault()}
+              onError={(e) => {
+                e.currentTarget.style.display = 'none';
+              }}
             />
           ) : (
             <ActivityTypeIcon
@@ -448,9 +453,14 @@ export function DiscordActivityCard({
               src={activity.smallImage}
               alt={activity.smallText || ''}
               title={activity.smallText || undefined}
-              className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full object-cover border-2 border-[#0c0c10] bg-[#0c0c10]"
+              className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full object-cover border-2 border-[#0c0c10] bg-[#0c0c10] select-none"
               loading="lazy"
               decoding="async"
+              draggable={false}
+              onDragStart={(e) => e.preventDefault()}
+              onError={(e) => {
+                e.currentTarget.style.display = 'none';
+              }}
             />
           )}
         </div>

@@ -1,3 +1,5 @@
+import {sanitizeUrl} from '../utils/security';
+
 export interface DomainInfo {
   origin: string;
   host: string;
@@ -32,21 +34,6 @@ export function getRuntimeDomainInfo(): DomainInfo {
   };
 }
 
-const DUPLICATE_VIDEO_EXT_RE =
-  /(\.(?:mp4|webm|mov|m4v|ogv))(?:\.(?:mp4|webm|mov|m4v|ogv))+$/i;
-
 export function sanitizeExternalUrl(url: string | null | undefined): string | null {
-  if (!url || typeof url !== 'string') return null;
-  const trimmed = url.trim();
-  if (!trimmed || /[\u0000-\u001F\u007F]/.test(trimmed)) return null;
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
-      parsed.pathname = parsed.pathname.replace(DUPLICATE_VIDEO_EXT_RE, '$1');
-      return parsed.toString();
-    }
-    return null;
-  } catch {
-    return null;
-  }
+  return sanitizeUrl(url);
 }

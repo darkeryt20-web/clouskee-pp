@@ -1,5 +1,13 @@
-import {createHash} from 'node:crypto';
-import type {IncomingMessage, ServerResponse} from 'node:http';
+import {
+  applyStrictCorsAndMethod,
+  enforceRateLimit,
+  getHeaderValue,
+  isValidDiscordId,
+  isValidUuid,
+  parseValidatedJsonBody,
+  type VercelRequestLike,
+  type VercelResponseLike,
+} from './_security.ts';
 
 export interface SyncDiscordAvatarRequestBody {
   profile_id?: unknown;
@@ -13,8 +21,10 @@ export type DiscordAvatarSyncErrorCode =
   | 'discord_401_403_404'
   | 'supabase_rls_or_schema'
   | 'row_not_found'
-  | 'bad_request'
-  | 'internal_error';
+  | 'invalid_input'
+  | 'forbidden'
+  | 'rate_limited'
+  | 'server_error';
 
 export interface SyncDiscordAvatarResult {
   status: number;
@@ -66,27 +76,13 @@ interface SupabaseCustomizationRow {
   discord_synced_at?: string | null;
 }
 
-interface VercelRequestLike extends IncomingMessage {
-  method?: string;
-  body?: unknown;
-  headers: Record<string, string | string[] | undefined>;
-}
-
-interface VercelResponseLike extends ServerResponse {
-  status: (code: number) => VercelResponseLike;
-  json: (data: unknown) => void;
-}
-
-const UUID_REGEX =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const DISCORD_SNOWFLAKE_REGEX = /^\d{17,22}$/;
 const SYNC_COOLDOWN_MS = 5 * 60 * 1000;
 const FORCE_COOLDOWN_MS = 5 * 1000;
 
 function normalizeNonEmptyString(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const trimmed = value.trim();
-  if (!trimmed) return null;
+  if (!trimmed || trimmed.length > 128) return null;
   const lower = trimmed.toLowerCase();
   if (lower === 'null' || lower === 'undefined') return null;
   return trimmed;
@@ -153,7 +149,7 @@ function getEnvConfig():
   return {ok: true, supabaseUrl, serviceKey, botToken};
 }
 
-function parsePostgrestError(rawText: string): {
+function parsePostgrestCode(rawText: string): {
   code: string | null;
   message: string;
 } {
@@ -162,19 +158,13 @@ function parsePostgrestError(rawText: string): {
     const parsed = JSON.parse(rawText) as {
       code?: unknown;
       message?: unknown;
-      details?: unknown;
-      hint?: unknown;
     };
-    const code = typeof parsed.code === 'string' ? parsed.code : null;
-    const msg =
-      typeof parsed.message === 'string'
-        ? parsed.message
-        : typeof parsed.details === 'string'
-          ? parsed.details
-          : '';
-    return {code, message: msg};
+    return {
+      code: typeof parsed.code === 'string' ? parsed.code : null,
+      message: typeof parsed.message === 'string' ? parsed.message : '',
+    };
   } catch {
-    return {code: null, message: rawText.slice(0, 200)};
+    return {code: null, message: ''};
   }
 }
 
@@ -204,7 +194,7 @@ async function supabaseRestFetch<T>(
   status: number;
   data: T | null;
   pgCode: string | null;
-  errorText: string;
+  pgMessage: string;
 }> {
   const headers: Record<string, string> = {
     apikey: config.serviceKey,
@@ -223,19 +213,19 @@ async function supabaseRestFetch<T>(
 
   if (!response.ok) {
     const rawText = await response.text().catch(() => '');
-    const parsed = parsePostgrestError(rawText);
+    const parsed = parsePostgrestCode(rawText);
     return {
       ok: false,
       status: response.status,
       data: null,
       pgCode: parsed.code,
-      errorText: parsed.message || response.statusText,
+      pgMessage: parsed.message,
     };
   }
 
   const text = await response.text().catch(() => '');
   if (!text) {
-    return {ok: true, status: response.status, data: null, pgCode: null, errorText: ''};
+    return {ok: true, status: response.status, data: null, pgCode: null, pgMessage: ''};
   }
   try {
     return {
@@ -243,10 +233,10 @@ async function supabaseRestFetch<T>(
       status: response.status,
       data: JSON.parse(text) as T,
       pgCode: null,
-      errorText: '',
+      pgMessage: '',
     };
   } catch {
-    return {ok: true, status: response.status, data: null, pgCode: null, errorText: ''};
+    return {ok: true, status: response.status, data: null, pgCode: null, pgMessage: ''};
   }
 }
 
@@ -261,7 +251,7 @@ async function verifyOptionalFirebaseToken(
     process.env.VITE_FIREBASE_API_KEY ||
     ''
   ).trim();
-  if (!token || !apiKey) return null;
+  if (!token || token.length > 8192 || !apiKey) return null;
 
   try {
     const res = await fetch(
@@ -280,10 +270,10 @@ async function verifyOptionalFirebaseToken(
   }
 }
 
-function buildSupabaseErrorResult(
-  res: {status: number; pgCode: string | null; errorText: string},
-  context: string,
-): SyncDiscordAvatarResult {
+function buildSupabaseErrorResult(res: {
+  status: number;
+  pgCode: string | null;
+}): SyncDiscordAvatarResult {
   const isAuthOrRls =
     res.status === 401 || res.status === 403 || res.pgCode === '42501';
   return {
@@ -294,7 +284,7 @@ function buildSupabaseErrorResult(
       code: 'supabase_rls_or_schema',
       reason: 'supabase_rls_or_schema',
       supabase_status: res.status,
-      error: `${context} (Supabase ${res.status}${res.pgCode ? ` / ${res.pgCode}` : ''}${res.errorText ? `: ${res.errorText}` : ''}).`,
+      error: `Database access error (status ${res.status}${res.pgCode ? ` / ${res.pgCode}` : ''}).`,
     },
   };
 }
@@ -318,34 +308,47 @@ export async function processDiscordAvatarSync(
       body: {
         ok: false,
         updated: false,
-        code: 'bad_request',
-        reason: 'bad_request',
+        code: 'invalid_input',
+        reason: 'invalid_input',
         error: 'Either profile_id, user_id, or discord_id is required.',
       },
     };
   }
 
-  if (requestedProfileId && !UUID_REGEX.test(requestedProfileId)) {
+  if (requestedProfileId && !isValidUuid(requestedProfileId)) {
     return {
       status: 400,
       body: {
         ok: false,
         updated: false,
-        code: 'bad_request',
-        reason: 'bad_request',
+        code: 'invalid_input',
+        reason: 'invalid_input',
         error: 'Invalid profile_id format.',
       },
     };
   }
 
-  if (requestedDiscordId && !DISCORD_SNOWFLAKE_REGEX.test(requestedDiscordId)) {
+  if (requestedUserId && !/^[a-zA-Z0-9_-]{6,128}$/.test(requestedUserId)) {
     return {
       status: 400,
       body: {
         ok: false,
         updated: false,
-        code: 'bad_request',
-        reason: 'bad_request',
+        code: 'invalid_input',
+        reason: 'invalid_input',
+        error: 'Invalid user_id format.',
+      },
+    };
+  }
+
+  if (requestedDiscordId && !isValidDiscordId(requestedDiscordId)) {
+    return {
+      status: 400,
+      body: {
+        ok: false,
+        updated: false,
+        code: 'invalid_input',
+        reason: 'invalid_input',
         error: 'Invalid discord_id format.',
       },
     };
@@ -361,7 +364,7 @@ export async function processDiscordAvatarSync(
         code: 'missing_env',
         reason: 'missing_env',
         missing: env.missing,
-        error: `Missing server environment variable(s): ${env.missing.join(', ')}.`,
+        error: `Missing server configuration (${env.missing.join(', ')}).`,
       },
     };
   }
@@ -371,7 +374,7 @@ export async function processDiscordAvatarSync(
     serviceKey: env.serviceKey,
   };
 
-  // 1. Lookup target row in `profiles` (primary by profile_id, fallback by user_id or discord_id)
+  // 1. Lookup target row in `profiles`
   let profileRow: SupabaseProfileRow | null = null;
 
   if (requestedProfileId) {
@@ -380,19 +383,19 @@ export async function processDiscordAvatarSync(
       `profiles?select=id,discord_id,firebase_uid&id=eq.${encodeURIComponent(requestedProfileId)}&limit=1`,
     );
     if (!profileRes.ok) {
-      return buildSupabaseErrorResult(profileRes, 'Failed to read profiles');
+      return buildSupabaseErrorResult(profileRes);
     }
     profileRow = profileRes.data?.[0] ?? null;
   }
 
   if (!profileRow && requestedUserId) {
-    if (UUID_REGEX.test(requestedUserId)) {
+    if (isValidUuid(requestedUserId)) {
       const profileByIdRes = await supabaseRestFetch<SupabaseProfileRow[]>(
         supabaseConfig,
         `profiles?select=id,discord_id,firebase_uid&id=eq.${encodeURIComponent(requestedUserId)}&limit=1`,
       );
       if (!profileByIdRes.ok) {
-        return buildSupabaseErrorResult(profileByIdRes, 'Failed to read profiles');
+        return buildSupabaseErrorResult(profileByIdRes);
       }
       profileRow = profileByIdRes.data?.[0] ?? null;
     }
@@ -402,8 +405,15 @@ export async function processDiscordAvatarSync(
         supabaseConfig,
         `profiles?select=id,discord_id,firebase_uid&firebase_uid=eq.${encodeURIComponent(requestedUserId)}&limit=1`,
       );
-      if (!profileByUidRes.ok && !isMissingColumnError(profileByUidRes.status, profileByUidRes.pgCode, profileByUidRes.errorText)) {
-        return buildSupabaseErrorResult(profileByUidRes, 'Failed to read profiles');
+      if (
+        !profileByUidRes.ok &&
+        !isMissingColumnError(
+          profileByUidRes.status,
+          profileByUidRes.pgCode,
+          profileByUidRes.pgMessage,
+        )
+      ) {
+        return buildSupabaseErrorResult(profileByUidRes);
       }
       profileRow = profileByUidRes.data?.[0] ?? null;
     }
@@ -415,12 +425,12 @@ export async function processDiscordAvatarSync(
       `profiles?select=id,discord_id,firebase_uid&discord_id=eq.${encodeURIComponent(requestedDiscordId)}&limit=1`,
     );
     if (!profileByDiscordRes.ok) {
-      return buildSupabaseErrorResult(profileByDiscordRes, 'Failed to read profiles');
+      return buildSupabaseErrorResult(profileByDiscordRes);
     }
     profileRow = profileByDiscordRes.data?.[0] ?? null;
   }
 
-  // 2. Lookup `user_customizations` row (primary by profile_id, fallback by user_id)
+  // 2. Lookup `user_customizations` row
   let existingRow: SupabaseCustomizationRow | null = null;
   let matchedByColumn: 'profile_id' | 'user_id' | null = null;
   let matchedKeyValue: string | null = null;
@@ -432,10 +442,7 @@ export async function processDiscordAvatarSync(
       `user_customizations?select=${CUSTOMIZATION_SELECT_BASE}&profile_id=eq.${encodeURIComponent(candidateProfileId)}&limit=1`,
     );
     if (!customRes.ok) {
-      return buildSupabaseErrorResult(
-        customRes,
-        'Failed to query user_customizations',
-      );
+      return buildSupabaseErrorResult(customRes);
     }
     if (customRes.data?.[0]) {
       existingRow = customRes.data[0];
@@ -444,7 +451,6 @@ export async function processDiscordAvatarSync(
     }
   }
 
-  // Fallback lookup by `user_id` if `profile_id` did not match a row
   const fallbackUserId = requestedUserId ?? requestedProfileId;
   if (!existingRow && fallbackUserId) {
     const byUserIdRes = await supabaseRestFetch<SupabaseCustomizationRow[]>(
@@ -461,17 +467,13 @@ export async function processDiscordAvatarSync(
       !isMissingColumnError(
         byUserIdRes.status,
         byUserIdRes.pgCode,
-        byUserIdRes.errorText,
+        byUserIdRes.pgMessage,
       )
     ) {
-      return buildSupabaseErrorResult(
-        byUserIdRes,
-        'Failed to query user_customizations by user_id',
-      );
+      return buildSupabaseErrorResult(byUserIdRes);
     }
   }
 
-  // Also fallback lookup by `discord_id` on `user_customizations` if still no row
   if (!existingRow && requestedDiscordId) {
     const byDiscordCustomRes = await supabaseRestFetch<SupabaseCustomizationRow[]>(
       supabaseConfig,
@@ -492,7 +494,7 @@ export async function processDiscordAvatarSync(
         updated: false,
         code: 'row_not_found',
         reason: 'row_not_found',
-        error: 'No matching profile or user_customizations row found.',
+        error: 'No matching profile or customization row found.',
       },
     };
   }
@@ -529,7 +531,7 @@ export async function processDiscordAvatarSync(
       body: {
         ok: false,
         updated: false,
-        code: 'bad_request',
+        code: 'forbidden',
         reason: 'discord_id_mismatch',
         error: 'discord_id does not match the stored profile.',
       },
@@ -543,7 +545,7 @@ export async function processDiscordAvatarSync(
       authedFirebaseUid === profileRow.firebase_uid,
   );
 
-  // 3. Enforce cooldown (5 minutes for automatic syncs; short burst guard on forced clicks)
+  // 3. Enforce 5-minute cooldown
   const lastSyncedMs = existingRow?.discord_synced_at
     ? Date.parse(existingRow.discord_synced_at)
     : Number.NaN;
@@ -602,12 +604,12 @@ export async function processDiscordAvatarSync(
         body: {
           ok: false,
           updated: false,
-          code: isAuthOrMissing ? 'discord_401_403_404' : 'internal_error',
+          code: isAuthOrMissing ? 'discord_401_403_404' : 'server_error',
           reason: isAuthOrMissing ? 'discord_401_403_404' : 'discord_api_error',
           discord_status: discordRes.status,
           error: isAuthOrMissing
-            ? `Discord API returned ${discordRes.status} (discord_401_403_404). Verify DISCORD_BOT_TOKEN and discord_id.`
-            : `Discord API returned status ${discordRes.status}.`,
+            ? `Discord API returned status ${discordRes.status}.`
+            : 'Upstream Discord lookup failed.',
         },
       };
     }
@@ -619,7 +621,7 @@ export async function processDiscordAvatarSync(
       body: {
         ok: false,
         updated: false,
-        code: 'internal_error',
+        code: 'server_error',
         reason: 'discord_network_error',
         error: 'Failed to reach Discord API.',
       },
@@ -634,8 +636,6 @@ export async function processDiscordAvatarSync(
   const nextAvatarUrl = buildDiscordAvatarCdnUrl(verifiedDiscordId, avatarHash);
   const nextDecorationUrl = buildDiscordDecorationCdnUrl(decorationAsset);
   const nextHash = computeDiscordSyncHash(avatarHash, decorationAsset);
-  const hashDigest = createHash('sha256').update(nextHash).digest('hex');
-  void hashDigest;
 
   const nowIso = new Date().toISOString();
   const hasChanged =
@@ -668,10 +668,7 @@ export async function processDiscordAvatarSync(
     );
 
     if (!writeRes.ok) {
-      return buildSupabaseErrorResult(
-        writeRes,
-        'Failed to update user_customizations',
-      );
+      return buildSupabaseErrorResult(writeRes);
     }
 
     const updatedRow = writeRes.data?.[0];
@@ -683,7 +680,7 @@ export async function processDiscordAvatarSync(
           updated: false,
           code: 'row_not_found',
           reason: 'row_not_found',
-          error: 'Target user_customizations row not found during update.',
+          error: 'Target customization row not found during update.',
         },
       };
     }
@@ -712,12 +709,11 @@ export async function processDiscordAvatarSync(
         updated: false,
         code: 'row_not_found',
         reason: 'row_not_found',
-        error: 'No matching profile_id or user_customizations row found.',
+        error: 'No matching profile_id or customization row found.',
       },
     };
   }
 
-  // Profile exists in `profiles` but has no `user_customizations` row yet -> upsert on profile_id
   const upsertRes = await supabaseRestFetch<SupabaseCustomizationRow[]>(
     supabaseConfig,
     'user_customizations?on_conflict=profile_id',
@@ -736,10 +732,7 @@ export async function processDiscordAvatarSync(
   );
 
   if (!upsertRes.ok) {
-    return buildSupabaseErrorResult(
-      upsertRes,
-      'Failed to upsert user_customizations',
-    );
+    return buildSupabaseErrorResult(upsertRes);
   }
 
   const savedRow = upsertRes.data?.[0];
@@ -763,36 +756,25 @@ export default async function handler(
   req: VercelRequestLike,
   res: VercelResponseLike,
 ) {
-  if (req.method !== 'POST') {
-    res.setHeader('Allow', 'POST');
-    res.status(405).json({
-      ok: false,
-      updated: false,
-      code: 'bad_request',
-      error: 'Method not allowed',
-    });
+  if (!applyStrictCorsAndMethod(req, res, ['POST'])) {
     return;
   }
 
-  let bodyObj: Record<string, unknown> = {};
-  if (req.body && typeof req.body === 'object' && !Array.isArray(req.body)) {
-    bodyObj = req.body as Record<string, unknown>;
-  } else if (typeof req.body === 'string' && req.body.trim()) {
-    try {
-      bodyObj = JSON.parse(req.body) as Record<string, unknown>;
-    } catch {
-      res.status(400).json({
-        ok: false,
-        updated: false,
-        code: 'bad_request',
-        error: 'Invalid JSON body.',
-      });
-      return;
-    }
+  const allowedRate = await enforceRateLimit(req, res, {
+    endpointKey: 'sync-discord-avatar',
+    maxRequests: 20,
+    windowMs: 60_000,
+  });
+  if (!allowedRate) {
+    return;
   }
 
-  const rawAuth = req.headers.authorization;
-  const authHeader = Array.isArray(rawAuth) ? rawAuth[0] : rawAuth;
+  const bodyObj = parseValidatedJsonBody(req, res);
+  if (!bodyObj) {
+    return;
+  }
+
+  const authHeader = getHeaderValue(req.headers, 'authorization');
 
   try {
     const result = await processDiscordAvatarSync(bodyObj, authHeader);
@@ -801,7 +783,7 @@ export default async function handler(
     res.status(500).json({
       ok: false,
       updated: false,
-      code: 'internal_error',
+      code: 'server_error',
       error: 'Unexpected error syncing Discord avatar.',
     });
   }

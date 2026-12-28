@@ -11,6 +11,7 @@ import {AuthProvider} from './context/AuthContext';
 import {Navbar} from './components/Navbar';
 import {Footer} from './components/Footer';
 import {LoadingSpinner} from './components/LoadingSpinner';
+import {ErrorBoundary} from './components/ErrorBoundary';
 import {LazyErrorBoundary} from './components/LazyErrorBoundary';
 import {AdminRoute} from './components/AdminRoute';
 import {ChristmasSnowCanvas} from './components/ChristmasSnowCanvas';
@@ -71,49 +72,51 @@ export default function App() {
   }, []);
 
   return (
-    <BrowserRouter>
-      <AuthProvider>
-        <ScrollToTop />
-        <ChristmasSnowCanvas />
-        <LazyErrorBoundary>
-          <Suspense fallback={<LoadingSpinner />}>
-            <Routes>
-              {/* Standard Pages with Shared Navbar & Footer */}
-              <Route element={<MainShellLayout />}>
-                <Route path="/" element={<HomePage />} />
-                <Route path="/compare" element={<ComparePage />} />
-                <Route path="/leaderboard" element={<LeaderboardPage />} />
-                <Route path="/pricing" element={<PricingPage />} />
-                <Route path="/login" element={<AuthPage mode="login" />} />
-                <Route path="/signup" element={<AuthPage mode="signup" />} />
-                <Route path="/dashboard" element={<DashboardPage />} />
-                <Route
-                  path="/admin"
-                  element={
-                    <AdminRoute>
-                      <AdminPage />
-                    </AdminRoute>
-                  }
-                />
-                <Route
-                  path="/auth/discord/callback"
-                  element={<DiscordCallbackPage />}
-                />
-                <Route
-                  path="/auth/discord/callback/"
-                  element={<DiscordCallbackPage />}
-                />
-              </Route>
+    <ErrorBoundary>
+      <BrowserRouter>
+        <AuthProvider>
+          <ScrollToTop />
+          <ChristmasSnowCanvas />
+          <LazyErrorBoundary>
+            <Suspense fallback={<LoadingSpinner />}>
+              <Routes>
+                {/* Standard Pages with Shared Navbar & Footer */}
+                <Route element={<MainShellLayout />}>
+                  <Route path="/" element={<HomePage />} />
+                  <Route path="/compare" element={<ComparePage />} />
+                  <Route path="/leaderboard" element={<LeaderboardPage />} />
+                  <Route path="/pricing" element={<PricingPage />} />
+                  <Route path="/login" element={<AuthPage mode="login" />} />
+                  <Route path="/signup" element={<AuthPage mode="signup" />} />
+                  <Route path="/dashboard" element={<DashboardPage />} />
+                  <Route
+                    path="/admin"
+                    element={
+                      <AdminRoute>
+                        <AdminPage />
+                      </AdminRoute>
+                    }
+                  />
+                  <Route
+                    path="/auth/discord/callback"
+                    element={<DiscordCallbackPage />}
+                  />
+                  <Route
+                    path="/auth/discord/callback/"
+                    element={<DiscordCallbackPage />}
+                  />
+                </Route>
 
-              {/* Clean Standalone Profile Page (No Navbar, No Footer) */}
-              <Route path="/:username" element={<ProfilePage />} />
+                {/* Clean Standalone Profile Page (No Navbar, No Footer) */}
+                <Route path="/:username" element={<ProfilePage />} />
 
-              {/* Fallback */}
-              <Route path="*" element={<Navigate to="/" replace />} />
-            </Routes>
-          </Suspense>
-        </LazyErrorBoundary>
-      </AuthProvider>
-    </BrowserRouter>
+                {/* Fallback */}
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Routes>
+            </Suspense>
+          </LazyErrorBoundary>
+        </AuthProvider>
+      </BrowserRouter>
+    </ErrorBoundary>
   );
 }

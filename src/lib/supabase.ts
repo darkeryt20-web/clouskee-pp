@@ -1,5 +1,6 @@
 import {createClient, SupabaseClient} from '@supabase/supabase-js';
 import {sanitizeExternalUrl} from './domain';
+import {sanitizeHexColor, sanitizeText} from '../utils/security';
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL?.trim() ?? '';
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim() ?? '';
@@ -588,13 +589,45 @@ export function sanitizeUserProfilePayload(
         safeIcon = checkedIcon;
       }
       cleanLinks.push({
-        label: typeof rawItem.label === 'string' ? rawItem.label.trim() : '',
+        label: sanitizeText(rawItem.label, 64),
         url: safeUrl,
         ...(rawItem.preset ? {preset: rawItem.preset} : {}),
         ...(safeIcon ? {customIconUrl: safeIcon} : {}),
       });
     }
     safe.links = cleanLinks;
+  }
+
+  if ('bio' in safe) {
+    safe.bio = sanitizeText(safe.bio, 500);
+  }
+  if ('global_name' in safe) {
+    safe.global_name = sanitizeText(safe.global_name, 80);
+  }
+  if ('click_to_enter_text' in safe) {
+    safe.click_to_enter_text =
+      sanitizeText(safe.click_to_enter_text, 64) || 'Click to Enter';
+  }
+  if ('music_title' in safe) {
+    safe.music_title = sanitizeText(safe.music_title, 120) || null;
+  }
+  if ('music_artist' in safe) {
+    safe.music_artist = sanitizeText(safe.music_artist, 120) || null;
+  }
+  if ('accent_color' in safe) {
+    safe.accent_color = sanitizeHexColor(safe.accent_color, '#8b5cf6');
+  }
+  if ('theme_color' in safe) {
+    safe.theme_color = sanitizeHexColor(safe.theme_color, '#8b5cf6');
+  }
+  if ('global_name_color' in safe) {
+    safe.global_name_color = sanitizeHexColor(safe.global_name_color, '#ffffff');
+  }
+  if ('lightning_cursor_color' in safe) {
+    safe.lightning_cursor_color = sanitizeHexColor(
+      safe.lightning_cursor_color,
+      '#a855f7',
+    );
   }
 
   if ('discord_activity_enabled' in safe) {

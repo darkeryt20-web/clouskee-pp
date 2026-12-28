@@ -1,64 +1,137 @@
-import {ReactNode, useEffect, useState} from 'react';
+import {ReactNode, useCallback, useEffect, useRef, useState} from 'react';
 import {Navigate} from 'react-router-dom';
 import {useAuth} from '../context/AuthContext';
-import {auth} from '../lib/firebase';
-import {verifyAdminAccessInSupabase} from '../lib/supabase';
+import {
+  setAdminRedirectNotice,
+  verifyAdminSessionWithServer,
+} from '../utils/adminAuth';
 import {LoadingSpinner} from './LoadingSpinner';
 
 interface AdminRouteProps {
   children: ReactNode;
 }
 
+const ADMIN_HEARTBEAT_MS = 60_000;
+const VISIBILITY_RECHECK_MIN_GAP_MS = 12_500;
+
 export function AdminRoute({children}: AdminRouteProps) {
-  const {firebaseUser, activeProfile, loading} = useAuth();
+  const {firebaseUser, activeProfile, setActiveProfile, loading} = useAuth();
   const [status, setStatus] = useState<'checking' | 'authorized' | 'denied'>(
     'checking',
   );
 
+  const heartbeatRef = useRef<number | null>(null);
+  const lastCheckAtRef = useRef<number>(0);
+  const inFlightCheckRef = useRef<boolean>(false);
+
+  const clearHeartbeat = useCallback(() => {
+    if (heartbeatRef.current !== null) {
+      window.clearInterval(heartbeatRef.current);
+      heartbeatRef.current = null;
+    }
+  }, []);
+
+  const revokeAndRedirect = useCallback(
+    (notice: string) => {
+      clearHeartbeat();
+      setAdminRedirectNotice(notice);
+      if (activeProfile && activeProfile.is_admin) {
+        setActiveProfile({...activeProfile, is_admin: false});
+      }
+      setStatus('denied');
+    },
+    [activeProfile, clearHeartbeat, setActiveProfile],
+  );
+
+  const runServerVerify = useCallback(
+    async (isInitial: boolean) => {
+      if (inFlightCheckRef.current) return;
+      inFlightCheckRef.current = true;
+      lastCheckAtRef.current = Date.now();
+      try {
+        const res = await verifyAdminSessionWithServer();
+        if (res.authorized) {
+          if (isInitial) {
+            setStatus('authorized');
+          }
+          return;
+        }
+        revokeAndRedirect(
+          res.error ||
+            'Admin session expired or could not be verified. Redirected safely.',
+        );
+      } catch {
+        revokeAndRedirect(
+          'Admin verification check failed. Redirected safely.',
+        );
+      } finally {
+        inFlightCheckRef.current = false;
+      }
+    },
+    [revokeAndRedirect],
+  );
+
+  // Initial verification gate on mount / auth resolution
   useEffect(() => {
     if (loading) return;
 
-    const verifiedFirebaseUid =
-      auth?.currentUser?.uid ?? firebaseUser?.uid ?? activeProfile?.firebase_uid ?? null;
-    const verifiedDiscordId = activeProfile?.discord_id ?? null;
-
-    // Require an active authenticated identity before querying Supabase
     if (!firebaseUser && !activeProfile) {
-      setStatus('denied');
-      return;
-    }
-
-    if (!verifiedFirebaseUid && !verifiedDiscordId) {
-      setStatus('denied');
+      revokeAndRedirect('Sign in with an administrator account to continue.');
       return;
     }
 
     let cancelled = false;
     setStatus('checking');
 
-    verifyAdminAccessInSupabase({
-      firebaseUid: verifiedFirebaseUid,
-      discordId: verifiedDiscordId,
-    })
+    verifyAdminSessionWithServer()
       .then((res) => {
         if (cancelled) return;
-        setStatus(res.isAdmin ? 'authorized' : 'denied');
+        lastCheckAtRef.current = Date.now();
+        if (res.authorized) {
+          setStatus('authorized');
+        } else {
+          revokeAndRedirect(
+            res.error || 'Administrator access is not authorized for this account.',
+          );
+        }
       })
       .catch(() => {
         if (cancelled) return;
-        setStatus('denied');
+        revokeAndRedirect('Administrator verification failed.');
       });
 
     return () => {
       cancelled = true;
     };
-  }, [
-    loading,
-    firebaseUser,
-    activeProfile?.firebase_uid,
-    activeProfile?.discord_id,
-    activeProfile,
-  ]);
+    // Only re-run initial check when auth loading completes or authenticated user identity changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, firebaseUser?.uid, activeProfile?.id]);
+
+  // Strict 60-second heartbeat + visibilitychange instant re-check while Admin Panel is open
+  useEffect(() => {
+    if (status !== 'authorized') {
+      clearHeartbeat();
+      return;
+    }
+
+    heartbeatRef.current = window.setInterval(() => {
+      void runServerVerify(false);
+    }, ADMIN_HEARTBEAT_MS);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') return;
+      const elapsed = Date.now() - lastCheckAtRef.current;
+      if (elapsed >= VISIBILITY_RECHECK_MIN_GAP_MS) {
+        void runServerVerify(false);
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      clearHeartbeat();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [status, clearHeartbeat, runServerVerify]);
 
   if (loading || status === 'checking') {
     return <LoadingSpinner label="Verifying administrator permissions..." />;

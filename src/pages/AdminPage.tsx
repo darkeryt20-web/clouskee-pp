@@ -1,5 +1,5 @@
 import {useCallback, useEffect, useMemo, useState} from 'react';
-import {Link} from 'react-router-dom';
+import {Link, useNavigate} from 'react-router-dom';
 import {
   Activity,
   AlertCircle,
@@ -23,6 +23,8 @@ import {useAuth} from '../context/AuthContext';
 import {auth} from '../lib/firebase';
 import {sanitizeExternalUrl} from '../lib/domain';
 import {optimizeImageUrl} from '../utils/mediaOptimizer';
+import {sanitizeHexColor, sanitizeText} from '../utils/security';
+import {setAdminRedirectNotice} from '../utils/adminAuth';
 import {
   AdminProfileSummary,
   adminUpdateUserAccess,
@@ -48,18 +50,17 @@ function normalizeRoles(
   return rawRoles
     .map((role) =>
       typeof role === 'string'
-        ? {name: role.trim(), color: '#8b5cf6'}
+        ? {name: sanitizeText(role, 32), color: '#8b5cf6'}
         : {
-            name: String(role?.name ?? '').trim(),
-            color: /^#[0-9a-fA-F]{6}$/.test(String(role?.color ?? '').trim())
-              ? String(role.color).trim()
-              : '#8b5cf6',
+            name: sanitizeText(role?.name, 32),
+            color: sanitizeHexColor(role?.color, '#8b5cf6'),
           },
     )
     .filter((r) => r.name.length > 0);
 }
 
 export function AdminPage() {
+  const navigate = useNavigate();
   const {firebaseUser, activeProfile, setActiveProfile} = useAuth();
   const [profiles, setProfiles] = useState<AdminProfileSummary[]>([]);
   const [dailyVisits, setDailyVisits] = useState<DailySiteVisitRow[]>([]);
@@ -104,6 +105,13 @@ export function AdminPage() {
         ]);
 
         if (profilesRes.error) {
+          if (profilesRes.error.toLowerCase().includes('denied')) {
+            setProfiles([]);
+            setDailyVisits([]);
+            setAdminRedirectNotice('Administrator access revoked or expired.');
+            navigate('/', {replace: true});
+            return;
+          }
           setError(profilesRes.error);
         } else {
           setProfiles(profilesRes.data);
@@ -119,7 +127,7 @@ export function AdminPage() {
         setRefreshing(false);
       }
     },
-    [getSessionIdentity],
+    [getSessionIdentity, navigate],
   );
 
   useEffect(() => {

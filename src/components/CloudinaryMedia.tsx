@@ -2,7 +2,7 @@ import {AdvancedImage, AdvancedVideo} from '@cloudinary/react';
 import type {VideoSources} from '@cloudinary/html';
 import {videoCodec} from '@cloudinary/url-gen/actions/transcode';
 import {auto} from '@cloudinary/url-gen/qualifiers/videoCodec';
-import {CSSProperties, ReactNode, RefObject, useEffect, useMemo, useState} from 'react';
+import {CSSProperties, DragEvent, ReactNode, RefObject, useEffect, useMemo, useState} from 'react';
 import {
   buildCloudinaryImage,
   buildCloudinaryVideo,
@@ -88,8 +88,10 @@ export function SmartImage({
         loading={priority ? 'eager' : 'lazy'}
         decoding="async"
         referrerPolicy="no-referrer"
+        draggable={false}
+        onDragStart={(e: DragEvent<HTMLElement>) => e.preventDefault()}
         onError={handleError}
-        className={className}
+        className={`select-none ${className ?? ''}`.trim()}
         style={style}
       />
     );
@@ -103,8 +105,10 @@ export function SmartImage({
       loading={priority ? 'eager' : 'lazy'}
       decoding="async"
       referrerPolicy="no-referrer"
+      draggable={false}
+      onDragStart={(e) => e.preventDefault()}
       onError={handleError}
-      className={className}
+      className={`select-none ${className ?? ''}`.trim()}
       style={style}
     />
   );
@@ -141,6 +145,11 @@ export function SmartBackgroundVideo({
   const capW = Math.min(1920, maxWidth);
   const capH = Math.min(1080, maxHeight);
   const safeSrc = sanitized ? optimizeVideoUrl(sanitized, capW, capH) : null;
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+
+  useEffect(() => {
+    setFailedSrc(null);
+  }, [safeSrc]);
 
   const cldVid = useMemo(
     () =>
@@ -197,15 +206,18 @@ export function SmartBackgroundVideo({
   };
 
   useEffect(() => {
-    if (!safeSrc) return;
+    if (!safeSrc || failedSrc === safeSrc) return;
     syncPlaybackState();
-  }, [safeSrc, shouldPlay]);
+  }, [safeSrc, shouldPlay, failedSrc]);
 
-  if (!safeSrc) {
+  if (!safeSrc || failedSrc === safeSrc) {
     return null;
   }
 
   const resolvedPreload = preloadMode ?? (shouldPlay ? 'auto' : 'metadata');
+  const handleVideoError = () => {
+    setFailedSrc(safeSrc);
+  };
 
   if (cldVid) {
     return (
@@ -218,9 +230,12 @@ export function SmartBackgroundVideo({
         muted
         playsInline
         preload={resolvedPreload}
+        draggable={false}
+        onDragStart={(e: DragEvent<HTMLElement>) => e.preventDefault()}
+        onError={handleVideoError}
         onLoadedMetadata={syncPlaybackState}
         onCanPlay={syncPlaybackState}
-        className={className}
+        className={`select-none ${className ?? ''}`.trim()}
         style={style}
       />
     );
@@ -235,9 +250,12 @@ export function SmartBackgroundVideo({
       muted
       playsInline
       preload={resolvedPreload}
+      draggable={false}
+      onDragStart={(e) => e.preventDefault()}
+      onError={handleVideoError}
       onLoadedMetadata={syncPlaybackState}
       onCanPlay={syncPlaybackState}
-      className={className}
+      className={`select-none ${className ?? ''}`.trim()}
       style={style}
     />
   );

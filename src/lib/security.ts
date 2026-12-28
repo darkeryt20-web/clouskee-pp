@@ -10,7 +10,13 @@ export function initProductionSecurity(): void {
   }
   securityInitialized = true;
 
-  // 1. Silence browser console methods in production so debug data is never exposed
+  // 1. Clear and silence non-critical browser console methods in production
+  try {
+    window.console.clear?.();
+  } catch {
+    // Ignore
+  }
+
   const noop = () => {};
   const silencedMethods: (keyof Console)[] = [
     'log',
@@ -49,18 +55,27 @@ export function initProductionSecurity(): void {
     event.preventDefault();
   };
 
-  // 3. Block common DevTools & view-source keyboard shortcuts in production
+  // 3. Prevent dragging images/videos onto tabs or desktop
+  const handleDragStart = (event: DragEvent) => {
+    const target = event.target;
+    if (
+      target instanceof HTMLImageElement ||
+      target instanceof HTMLVideoElement
+    ) {
+      event.preventDefault();
+    }
+  };
+
+  // 4. Block common DevTools & view-source keyboard shortcuts in production
   const handleKeyDown = (event: KeyboardEvent) => {
     const key = (event.key || '').toLowerCase();
 
-    // F12
     if (event.key === 'F12' || event.keyCode === 123) {
       event.preventDefault();
       event.stopPropagation();
       return false;
     }
 
-    // Ctrl+Shift+I / J / C (Windows/Linux)
     if (
       event.ctrlKey &&
       event.shiftKey &&
@@ -71,14 +86,12 @@ export function initProductionSecurity(): void {
       return false;
     }
 
-    // Ctrl+U (View Source)
     if (event.ctrlKey && !event.shiftKey && !event.altKey && key === 'u') {
       event.preventDefault();
       event.stopPropagation();
       return false;
     }
 
-    // Cmd+Option+I / J / C / U (macOS)
     if (
       event.metaKey &&
       event.altKey &&
@@ -93,5 +106,6 @@ export function initProductionSecurity(): void {
   };
 
   document.addEventListener('contextmenu', handleContextMenu, {capture: true});
+  document.addEventListener('dragstart', handleDragStart, {capture: true});
   window.addEventListener('keydown', handleKeyDown, {capture: true});
 }

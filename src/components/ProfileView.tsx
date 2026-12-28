@@ -40,7 +40,9 @@ import {
   EntryLifecyclePhase,
 } from './EntryGifOverlay';
 import {usePerformanceProfile} from '../hooks/usePerformanceProfile';
+import {useAntiInspect} from '../hooks/useAntiInspect';
 import {optimizeImageUrl, optimizeVideoUrl} from '../utils/mediaOptimizer';
+import {sanitizeHexColor as sanitizeStrictHexColor, sanitizeText} from '../utils/security';
 
 const DEFAULT_DOCUMENT_TITLE =
   'Clouskee PP — Next-Gen Profile Pages & Secure File Hosting';
@@ -66,9 +68,7 @@ export function sanitizeHexColor(
   color: string | null | undefined,
   fallback = '#8b5cf6',
 ): string {
-  if (!color || typeof color !== 'string') return fallback;
-  const trimmed = color.trim();
-  return /^#[0-9a-fA-F]{6}$/.test(trimmed) ? trimmed : fallback;
+  return sanitizeStrictHexColor(color, fallback);
 }
 
 export function sanitizeFontFamily(font: string | null | undefined): string {
@@ -297,12 +297,13 @@ interface ProfileViewProps {
 }
 
 export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
+  useAntiInspect();
   const perf = usePerformanceProfile();
   const isFinePointer = useFinePointer();
 
   const clickToEnterEnabled = profile.click_to_enter_enabled !== false;
   const clickToEnterText =
-    profile.click_to_enter_text?.trim() || 'Click to Enter';
+    sanitizeText(profile.click_to_enter_text, 64) || 'Click to Enter';
   const entryGifEnabled = Boolean(profile.entry_gif_enabled);
   const safeEntryGifUrl = sanitizeExternalUrl(profile.entry_gif_url);
   const entryGifFadeMs = clampEntryGifFadeMs(profile.entry_gif_fade_ms);
@@ -376,11 +377,14 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
     profile.bg_type && profile.bg_type !== 'none' && safeBgUrl,
   );
 
-  const displayName = profile.global_name || profile.username;
+  const displayName =
+    sanitizeText(profile.global_name, 80) ||
+    sanitizeText(profile.username, 40);
+  const safeBio = sanitizeText(profile.bio, 500);
   const badges = Array.isArray(profile.badges) ? profile.badges : [];
   const links = Array.isArray(profile.links) ? profile.links : [];
   const typewriterLines = Array.isArray(profile.typewriter_texts)
-    ? profile.typewriter_texts
+    ? profile.typewriter_texts.map((line) => sanitizeText(line, 200))
     : [];
 
   const showViewsCount = profile.show_views_count !== false;
@@ -413,9 +417,9 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
     ? profile.custom_roles
         .map((role) =>
           typeof role === 'string'
-            ? {name: role.trim(), color: accentColor}
+            ? {name: sanitizeText(role, 32), color: accentColor}
             : {
-                name: String(role?.name ?? '').trim(),
+                name: sanitizeText(role?.name, 32),
                 color: sanitizeHexColor(role?.color, accentColor),
               },
         )
@@ -816,6 +820,8 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
               isCornerTop ? 'pt-28 sm:pt-20' : 'py-14'
             } ${isCornerBottom ? 'pb-28 sm:pb-20' : 'py-14'}`
       } ${customCursorEnabled ? 'cursor-none [&_*]:cursor-none' : ''} ${
+        !isPreview ? 'select-none' : ''
+      } ${
         reduceAnimations ? 'reduce-motion' : ''
       } bg-[#09090c] flex items-center justify-center`}
       style={{fontFamily: `"${fontFamily}", sans-serif`}}
@@ -1046,12 +1052,12 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
             {profile.typewriter_enabled ? (
               <TypewriterBio
                 lines={typewriterLines}
-                staticBio={profile.bio || ''}
+                staticBio={safeBio}
               />
             ) : (
-              profile.bio && (
+              safeBio && (
                 <p className="mt-4 max-w-md text-xs sm:text-sm text-zinc-300 leading-relaxed">
-                  {profile.bio}
+                  {safeBio}
                 </p>
               )
             )}
@@ -1066,7 +1072,7 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
                 const preset = inferPresetFromLink(link);
                 const presetMeta = getPresetMeta(preset);
                 const tooltipText =
-                  link.label?.trim() ||
+                  sanitizeText(link.label, 64) ||
                   (preset !== 'custom' && preset !== 'globe'
                     ? presetMeta.label
                     : safeHref);

@@ -680,6 +680,8 @@ export const EntryGifOverlay = forwardRef<
           muted={phase === 'idle' ? true : Boolean(muteVideo)}
           playsInline
           preload="auto"
+          draggable={false}
+          onDragStart={(e) => e.preventDefault()}
           onLoadedData={handleReadyToPlay}
           onCanPlay={handleReadyToPlay}
           onTimeUpdate={handleVideoTimeUpdate}
@@ -688,7 +690,7 @@ export const EntryGifOverlay = forwardRef<
           className={
             useChromaCanvas
               ? 'hidden'
-              : 'w-full h-full bg-transparent object-cover object-center block'
+              : 'w-full h-full bg-transparent object-cover object-center block select-none'
           }
         />
       ) : (
@@ -701,12 +703,14 @@ export const EntryGifOverlay = forwardRef<
           loading="eager"
           decoding="async"
           referrerPolicy="no-referrer"
+          draggable={false}
+          onDragStart={(e) => e.preventDefault()}
           onLoad={handleReadyToPlay}
           onError={handleMediaError}
           className={
             useChromaCanvas
               ? 'hidden'
-              : 'w-full h-full bg-transparent object-cover object-center block'
+              : 'w-full h-full bg-transparent object-cover object-center block select-none'
           }
         />
       )}

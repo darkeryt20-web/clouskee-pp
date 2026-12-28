@@ -3,7 +3,8 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import {createServer as createViteServer} from 'vite';
-import {processDiscordAvatarSync} from './api/sync-discord-avatar.ts';
+import syncDiscordAvatarHandler from './api/sync-discord-avatar.ts';
+import verifyAdminHandler from './api/admin/verify.ts';
 
 async function startServer() {
   const app = express();
@@ -11,7 +12,7 @@ async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';
 
   app.set('trust proxy', 1);
-  app.use(express.json({limit: '64kb'}));
+  app.use(express.json({limit: '52kb'}));
 
   app.get('/.well-known/discord', (_req, res) => {
     res
@@ -20,25 +21,12 @@ async function startServer() {
       .send('dh=9b31ab1a6d3ab41251bdea3f9214de4913080a78');
   });
 
-  app.post('/api/sync-discord-avatar', async (req, res) => {
-    try {
-      const body =
-        req.body && typeof req.body === 'object' && !Array.isArray(req.body)
-          ? (req.body as Record<string, unknown>)
-          : {};
-      const authHeader =
-        typeof req.headers.authorization === 'string'
-          ? req.headers.authorization
-          : undefined;
-      const result = await processDiscordAvatarSync(body, authHeader);
-      res.status(result.status).json(result.body);
-    } catch {
-      res.status(500).json({
-        ok: false,
-        updated: false,
-        error: 'Internal error syncing Discord avatar.',
-      });
-    }
+  app.all('/api/sync-discord-avatar', async (req, res) => {
+    await syncDiscordAvatarHandler(req, res);
+  });
+
+  app.all('/api/admin/verify', async (req, res) => {
+    await verifyAdminHandler(req, res);
   });
 
   if (!isProd) {
