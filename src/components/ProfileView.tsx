@@ -1,4 +1,4 @@
-import {MouseEvent, useEffect, useMemo, useRef, useState} from 'react';
+import {MouseEvent, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {Eye} from 'lucide-react';
 import {
   clampDiscordActivityZIndex,
@@ -34,6 +34,7 @@ import {CustomCursorLayer, useFinePointer} from './CustomCursorLayer';
 import {LightningCursorCanvas} from './LightningCursorCanvas';
 import {SnowCursorCanvas} from './SnowCursorCanvas';
 import {SmartBackgroundVideo, SmartImage} from './CloudinaryMedia';
+import {MediaLayerErrorBoundary} from './MediaLayerErrorBoundary';
 import {
   EntryGifOverlay,
   EntryGifOverlayHandle,
@@ -328,6 +329,7 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [cursorPos, setCursorPos] = useState({x: 0, y: 0, visible: false});
+  const [bgVideoFailed, setBgVideoFailed] = useState(false);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -357,6 +359,21 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
       ? optimizeVideoUrl(rawSafeBgUrl, 1920, 1080) || null
       : optimizeImageUrl(rawSafeBgUrl, 1920, 1080) || null
     : null;
+  const profileExtras = profile as ProfileRecord & {
+    background_image?: string | null;
+    background_color?: string | null;
+  };
+  const safeDbBgImageFallback =
+    profile.bg_type !== 'image'
+      ? optimizeImageUrl(
+          sanitizeExternalUrl(profileExtras.background_image),
+          1920,
+          1080,
+        ) || null
+      : null;
+  const dbBgColorFallback = profileExtras.background_color
+    ? sanitizeHexColor(profileExtras.background_color, '')
+    : '';
   const safeMusicUrl = sanitizeExternalUrl(profile.music_url);
   const safeMusicCover =
     optimizeImageUrl(sanitizeExternalUrl(profile.music_cover), 400, 400) || null;
@@ -373,9 +390,17 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
   const rawCardBlur = Math.min(32, Math.max(0, profile.card_blur ?? 16));
   const cardBlur = constrainedGpu ? Math.min(rawCardBlur, 8) : rawCardBlur;
 
-  const hasCustomMediaBg = Boolean(
-    profile.bg_type && profile.bg_type !== 'none' && safeBgUrl,
-  );
+  const activeBgVideoUrl =
+    profile.bg_type === 'video' && safeBgUrl && !bgVideoFailed
+      ? safeBgUrl
+      : null;
+  const activeBgImageUrl =
+    profile.bg_type === 'image' && safeBgUrl
+      ? safeBgUrl
+      : profile.bg_type === 'video' && bgVideoFailed
+        ? safeDbBgImageFallback
+        : null;
+  const hasCustomMediaBg = Boolean(activeBgVideoUrl || activeBgImageUrl);
 
   const displayName =
     sanitizeText(profile.global_name, 80) ||
@@ -494,6 +519,20 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
     };
   }, [isPreview, clickToEnterEnabled, profile.username]);
 
+  // Reset background video failure state strictly when the video URL itself changes
+  useEffect(() => {
+    setBgVideoFailed(false);
+  }, [rawSafeBgUrl]);
+
+  const handleBgVideoError = useCallback(() => {
+    setBgVideoFailed(true);
+  }, []);
+
+  const bgMediaStyle = useMemo(
+    () => (bgBlur > 0 ? {filter: `blur(${bgBlur}px)`} : undefined),
+    [bgBlur],
+  );
+
   // Reset audio progress when music URL changes
   useEffect(() => {
     hasTriggeredEntryAudioRef.current = false;
@@ -514,10 +553,12 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
       entryPhase === 'exiting' || entryPhase === 'completed';
 
     if (videoEl) {
-      if (shouldPlayBgVideo && profile.bg_type === 'video' && safeBgUrl) {
+      if (shouldPlayBgVideo && activeBgVideoUrl) {
         videoEl.defaultMuted = true;
         videoEl.muted = true;
         videoEl.play().catch(() => {});
+      } else if (!activeBgVideoUrl) {
+        videoEl.pause();
       } else {
         videoEl.pause();
         if (videoEl.currentTime > 0) {
@@ -572,8 +613,7 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
     }
   }, [
     entryPhase,
-    profile.bg_type,
-    safeBgUrl,
+    activeBgVideoUrl,
     safeMusicUrl,
     profile.music_autoplay,
     entryMusicStartWithSplash,
@@ -643,7 +683,7 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
     if (overlayPhase === 'exiting') {
       // Start background video immediately during fade-out so user crossfades into live video
       const videoEl = videoRef.current;
-      if (profile.bg_type === 'video' && safeBgUrl && videoEl) {
+      if (activeBgVideoUrl && videoEl) {
         videoEl.defaultMuted = true;
         videoEl.muted = true;
         videoEl.play().catch(() => {});
@@ -824,53 +864,84 @@ export function ProfileView({profile, isPreview = false}: ProfileViewProps) {
       } ${
         reduceAnimations ? 'reduce-motion' : ''
       } bg-[#09090c] flex items-center justify-center`}
-      style={{fontFamily: `"${fontFamily}", sans-serif`}}
+      style={{
+        fontFamily: `"${fontFamily}", sans-serif`,
+        ...(dbBgColorFallback ? {backgroundColor: dbBgColorFallback} : {}),
+      }}
     >
-      {/* Background Video — Always Mounted Underneath at z-0, Crossfades In Immediately on Splash Exiting */}
-      {profile.bg_type === 'video' && safeBgUrl && (
-        <SmartBackgroundVideo
-          src={safeBgUrl}
-          videoRef={videoRef}
-          shouldPlay={entryPhase === 'exiting' || entryPhase === 'completed'}
-          preloadMode={
-            entryPhase === 'idle'
-              ? 'metadata'
-              : lowDataMode && entryPhase === 'entering'
-                ? 'metadata'
-                : 'auto'
-          }
-          maxWidth={lowDataMode ? 1280 : 1920}
-          maxHeight={lowDataMode ? 720 : 1080}
-          className={`${bgPositionClass} w-full h-full object-cover object-center pointer-events-none scale-105`}
-          style={{filter: bgBlur > 0 ? `blur(${bgBlur}px)` : undefined}}
-        />
-      )}
+      {/* Background Media Layer — Isolated in Local ErrorBoundary, Strictly Keyed by background_video_url */}
+      <MediaLayerErrorBoundary
+        resetKey={rawSafeBgUrl || profile.bg_type || 'none'}
+        fallback={
+          safeDbBgImageFallback ? (
+            <SmartImage
+              src={safeDbBgImageFallback}
+              alt=""
+              ariaHidden
+              priority
+              lowData={lowDataMode}
+              maxWidth={lowDataMode ? 960 : 1920}
+              maxHeight={lowDataMode ? 540 : 1080}
+              className={`${bgPositionClass} w-full h-full object-cover object-center pointer-events-none scale-105`}
+              style={bgMediaStyle}
+            />
+          ) : (
+            <div
+              aria-hidden="true"
+              className={`${bgPositionClass} pointer-events-none`}
+              style={{
+                backgroundColor: dbBgColorFallback || '#09090c',
+                backgroundImage: dbBgColorFallback
+                  ? undefined
+                  : `radial-gradient(circle at 50% 22%, ${accentColor}26 0%, rgba(9, 9, 12, 0.96) 68%)`,
+              }}
+            />
+          )
+        }
+      >
+        {activeBgVideoUrl && (
+          <SmartBackgroundVideo
+            key={rawSafeBgUrl ?? activeBgVideoUrl}
+            src={activeBgVideoUrl}
+            videoRef={videoRef}
+            shouldPlay={entryPhase === 'exiting' || entryPhase === 'completed'}
+            preloadMode="auto"
+            maxWidth={lowDataMode ? 1280 : 1920}
+            maxHeight={lowDataMode ? 720 : 1080}
+            wrapperClassName={`${bgPositionClass} bg-transparent`}
+            className="scale-105"
+            style={bgMediaStyle}
+            onVideoError={handleBgVideoError}
+          />
+        )}
 
-      {profile.bg_type === 'image' && safeBgUrl && (
-        <SmartImage
-          src={safeBgUrl}
-          alt=""
-          ariaHidden
-          priority
-          lowData={lowDataMode}
-          maxWidth={lowDataMode ? 960 : 1920}
-          maxHeight={lowDataMode ? 540 : 1080}
-          className={`${bgPositionClass} w-full h-full object-cover object-center pointer-events-none scale-105`}
-          style={{filter: bgBlur > 0 ? `blur(${bgBlur}px)` : undefined}}
-        />
-      )}
+        {activeBgImageUrl && (
+          <SmartImage
+            src={activeBgImageUrl}
+            alt=""
+            ariaHidden
+            priority
+            lowData={lowDataMode}
+            maxWidth={lowDataMode ? 960 : 1920}
+            maxHeight={lowDataMode ? 540 : 1080}
+            className={`${bgPositionClass} w-full h-full object-cover object-center pointer-events-none scale-105`}
+            style={bgMediaStyle}
+          />
+        )}
+      </MediaLayerErrorBoundary>
 
-      {/* Clean Neutral Dark Overlay / Lightweight Gradient Fallback */}
+      {/* Clean Neutral Dark Overlay / DB Color or Accent Gradient Fallback */}
       <div
         aria-hidden="true"
         className={`${bgPositionClass} pointer-events-none`}
         style={{
           backgroundColor: hasCustomMediaBg
             ? `rgba(8, 8, 12, ${bgOpacity})`
-            : 'transparent',
-          backgroundImage: !hasCustomMediaBg
-            ? `radial-gradient(circle at 50% 22%, ${accentColor}26 0%, rgba(9, 9, 12, 0.96) 68%)`
-            : undefined,
+            : dbBgColorFallback || 'transparent',
+          backgroundImage:
+            !hasCustomMediaBg && !dbBgColorFallback
+              ? `radial-gradient(circle at 50% 22%, ${accentColor}26 0%, rgba(9, 9, 12, 0.96) 68%)`
+              : undefined,
         }}
       />
 
